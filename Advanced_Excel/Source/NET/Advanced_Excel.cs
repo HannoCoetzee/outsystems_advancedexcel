@@ -65,12 +65,31 @@ namespace OutSystems.NssAdvanced_Excel
 			}
 
 			ExcelHeaderFooter headerFooter = HeaderFooterOf(ws);
-			ExcelHeaderFooterText target = ssInFooter ? headerFooter.OddFooter : headerFooter.OddHeader;
+			bool mirrorEven = headerFooter.differentOddEven;
+			ExcelHeaderFooterText oddTarget = ssInFooter ? headerFooter.OddFooter : headerFooter.OddHeader;
+			ExcelHeaderFooterText evenTarget = mirrorEven
+				? (ssInFooter ? headerFooter.EvenFooter : headerFooter.EvenHeader)
+				: null;
 
 			// InsertPicture copies the picture into the package, so the image can be disposed here.
 			using (Image img = Util.ImageFromBytes(ssImage, nameof(ssImage)))
 			{
-				target.InsertPicture(img, alignment);
+				if (mirrorEven)
+				{
+					string evenId = alignment.ToString()[0] + (ssInFooter ? "FEVEN" : "HEVEN");
+					foreach (OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture pic in headerFooter.Pictures)
+					{
+						if (pic.Position == evenId)
+						{
+							throw new InvalidOperationException("A picture already exists in this section");
+						}
+					}
+				}
+				oddTarget.InsertPicture(img, alignment);
+				if (evenTarget != null)
+				{
+					evenTarget.InsertPicture(img, alignment);
+				}
 			}
 		} // MssWorksheet_AddHeaderFooterImage
 
@@ -251,9 +270,24 @@ namespace OutSystems.NssAdvanced_Excel
 							break;
 						case "data":
 							var dataField = pivot.DataFields.Add(field);
-							dataField.Function = ParseEnum(
+							var func = ParseEnum(
 								string.IsNullOrEmpty(f.ssFunction) ? "Sum" : f.ssFunction,
 								OfficeOpenXml.Table.PivotTable.DataFieldFunctions.Sum);
+							dataField.Function = func;
+							// EPPlus 4.5 serialises CountNums as "CountNums" and StdDevP as "stdDevP",
+							// but OOXML ST_DataConsolidateFunction requires "countNums" and "stdDevp".
+							if (func == OfficeOpenXml.Table.PivotTable.DataFieldFunctions.CountNums
+							 || func == OfficeOpenXml.Table.PivotTable.DataFieldFunctions.StdDevP)
+							{
+								var ns = new System.Xml.XmlNamespaceManager(pivot.PivotTableXml.NameTable);
+								ns.AddNamespace("d", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
+								var nodes = pivot.PivotTableXml.SelectNodes("//d:dataFields/d:dataField", ns);
+								if (nodes != null && nodes.Count > 0 && nodes[nodes.Count - 1] is System.Xml.XmlElement dataFieldEl)
+								{
+									dataFieldEl.SetAttribute("subtotal",
+										func == OfficeOpenXml.Table.PivotTable.DataFieldFunctions.CountNums ? "countNums" : "stdDevp");
+								}
+							}
 							break;
 						default:
 							throw new ArgumentException("Pivot field '" + f.ssFieldName + "' has an invalid Axis '" + f.ssAxis + "'. Use Row, Column, Data, or Filter.", nameof(ssFields));
@@ -410,6 +444,12 @@ namespace OutSystems.NssAdvanced_Excel
 					continue;
 				}
 
+				// a formula that shows text is not a text cell: leave it and its formula alone
+				if (cell.Formula != null && cell.Formula.Length > 0)
+				{
+					continue;
+				}
+
 				string newText;
 				if (ssMatchEntireCell)
 				{
@@ -461,55 +501,96 @@ namespace OutSystems.NssAdvanced_Excel
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to work with.</param>
 		/// <param name="ssCellRange">Range to validate, e.g. B2:B100.</param>
-		/// <param name="ssValidation">The validation rule configuration.</param>
+		/// <param name="ssValidation">The validation rule configuration. Operator must be empty (meaning between) or one of between, notBetween, equal, notEqual, greaterThan, lessThan, greaterThanOrEqual, lessThanOrEqual; between and notBetween require Formula2; Custom ignores Operator.</param>
 		public void MssWorksheet_AddDataValidation(object ssWorksheet, string ssCellRange, RCDataValidationRecord ssValidation) {
 			ExcelWorksheet ws = AsWorksheet(ssWorksheet);
 			RequireAddress(ssCellRange, nameof(ssCellRange));
 			STDataValidationStructure v = ssValidation.ssSTDataValidation;
 			string type = (v.ssValidationType ?? "").Trim().ToLowerInvariant();
-			OfficeOpenXml.DataValidation.ExcelDataValidationOperator op =
-				ParseEnum(v.ssOperator, OfficeOpenXml.DataValidation.ExcelDataValidationOperator.between);
+
+			if (type == "custom")
+			{
+				if (string.IsNullOrWhiteSpace(v.ssFormula1))
+				{
+					throw new ArgumentException("Formula1 is required for a Custom validation rule.", nameof(ssValidation));
+				}
+				var cv = ws.DataValidations.AddCustomValidation(ssCellRange);
+				// Excel ignores the operator of a custom rule, but EPPlus defaults it to "between" and then
+				// refuses to save a rule without Formula2.
+				cv.Operator = OfficeOpenXml.DataValidation.ExcelDataValidationOperator.equal;
+				cv.Formula.ExcelFormula = v.ssFormula1;
+				ApplyValidationCommon(cv, v);
+				return;
+			}
+
+			if (type != "integer" && type != "decimal" && type != "datetime" && type != "textlength")
+			{
+				throw new ArgumentException("Invalid or missing ValidationType. Use Integer, Decimal, DateTime, TextLength, or Custom.", nameof(ssValidation));
+			}
+
+			OfficeOpenXml.DataValidation.ExcelDataValidationOperator op = ParseValidationOperator(v.ssOperator);
+
+			if (string.IsNullOrWhiteSpace(v.ssFormula1))
+			{
+				throw new ArgumentException("Formula1 is required.", nameof(ssValidation));
+			}
+
+			bool needsTwoBounds =
+				op == OfficeOpenXml.DataValidation.ExcelDataValidationOperator.between ||
+				op == OfficeOpenXml.DataValidation.ExcelDataValidationOperator.notBetween;
+			if (needsTwoBounds && string.IsNullOrWhiteSpace(v.ssFormula2))
+			{
+				throw new ArgumentException("Formula2 is required when Operator is " + op + ".", nameof(ssValidation));
+			}
+
+			bool hasFormula2 = !string.IsNullOrWhiteSpace(v.ssFormula2);
 
 			switch (type)
 			{
 				case "integer":
+				{
+					int f1 = ParseValidationInt(v.ssFormula1, "Formula1");
+					int? f2 = hasFormula2 ? ParseValidationInt(v.ssFormula2, "Formula2") : (int?)null;
 					var iv = ws.DataValidations.AddIntegerValidation(ssCellRange);
 					iv.Operator = op;
-					if (!string.IsNullOrEmpty(v.ssFormula1)) iv.Formula.Value = int.Parse(v.ssFormula1, System.Globalization.CultureInfo.InvariantCulture);
-					if (!string.IsNullOrEmpty(v.ssFormula2)) iv.Formula2.Value = int.Parse(v.ssFormula2, System.Globalization.CultureInfo.InvariantCulture);
+					iv.Formula.Value = f1;
+					if (f2.HasValue) iv.Formula2.Value = f2.Value;
 					ApplyValidationCommon(iv, v);
 					break;
+				}
 				case "decimal":
+				{
+					double f1 = ParseValidationDouble(v.ssFormula1, "Formula1");
+					double? f2 = hasFormula2 ? ParseValidationDouble(v.ssFormula2, "Formula2") : (double?)null;
 					var dv = ws.DataValidations.AddDecimalValidation(ssCellRange);
 					dv.Operator = op;
-					if (!string.IsNullOrEmpty(v.ssFormula1)) dv.Formula.Value = double.Parse(v.ssFormula1, System.Globalization.CultureInfo.InvariantCulture);
-					if (!string.IsNullOrEmpty(v.ssFormula2)) dv.Formula2.Value = double.Parse(v.ssFormula2, System.Globalization.CultureInfo.InvariantCulture);
+					dv.Formula.Value = f1;
+					if (f2.HasValue) dv.Formula2.Value = f2.Value;
 					ApplyValidationCommon(dv, v);
 					break;
+				}
 				case "datetime":
+				{
+					DateTime f1 = ParseValidationDateTime(v.ssFormula1, "Formula1");
+					DateTime? f2 = hasFormula2 ? ParseValidationDateTime(v.ssFormula2, "Formula2") : (DateTime?)null;
 					var dtv = ws.DataValidations.AddDateTimeValidation(ssCellRange);
 					dtv.Operator = op;
-					if (!string.IsNullOrEmpty(v.ssFormula1)) dtv.Formula.Value = DateTime.Parse(v.ssFormula1, System.Globalization.CultureInfo.InvariantCulture);
-					if (!string.IsNullOrEmpty(v.ssFormula2)) dtv.Formula2.Value = DateTime.Parse(v.ssFormula2, System.Globalization.CultureInfo.InvariantCulture);
+					dtv.Formula.Value = f1;
+					if (f2.HasValue) dtv.Formula2.Value = f2.Value;
 					ApplyValidationCommon(dtv, v);
 					break;
+				}
 				case "textlength":
+				{
+					int f1 = ParseValidationInt(v.ssFormula1, "Formula1");
+					int? f2 = hasFormula2 ? ParseValidationInt(v.ssFormula2, "Formula2") : (int?)null;
 					var tv = ws.DataValidations.AddTextLengthValidation(ssCellRange);
 					tv.Operator = op;
-					if (!string.IsNullOrEmpty(v.ssFormula1)) tv.Formula.Value = int.Parse(v.ssFormula1, System.Globalization.CultureInfo.InvariantCulture);
-					if (!string.IsNullOrEmpty(v.ssFormula2)) tv.Formula2.Value = int.Parse(v.ssFormula2, System.Globalization.CultureInfo.InvariantCulture);
+					tv.Formula.Value = f1;
+					if (f2.HasValue) tv.Formula2.Value = f2.Value;
 					ApplyValidationCommon(tv, v);
 					break;
-				case "custom":
-					var cv = ws.DataValidations.AddCustomValidation(ssCellRange);
-					// Excel ignores the operator of a custom rule, but EPPlus defaults it to "between" and then
-					// refuses to save a rule without Formula2.
-					cv.Operator = OfficeOpenXml.DataValidation.ExcelDataValidationOperator.equal;
-					if (!string.IsNullOrEmpty(v.ssFormula1)) cv.Formula.ExcelFormula = v.ssFormula1;
-					ApplyValidationCommon(cv, v);
-					break;
-				default:
-					throw new ArgumentException("Invalid or missing ValidationType. Use Integer, Decimal, DateTime, TextLength, or Custom.", "ssValidation");
+				}
 			}
 		} // MssWorksheet_AddDataValidation
 
@@ -662,7 +743,7 @@ namespace OutSystems.NssAdvanced_Excel
 		/// Turn a cell range into a native Excel Table (ListObject) with a built-in style, banded rows, header, and auto-filter — giving structured, filterable data instead of plain cells.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRange">Range incl. header row, e.g. A1:D20.</param>
+		/// <param name="ssRange">Range incl. header row, e.g. A1:D20. When ShowHeader is True, every non-empty header cell must have a unique name (case-insensitive).</param>
 		/// <param name="ssTableName">Unique table name.</param>
 		/// <param name="ssTableStyle">e.g. None, Light1, Medium9, Dark1.</param>
 		/// <param name="ssShowHeader">Show the header row.</param>
@@ -690,12 +771,99 @@ namespace OutSystems.NssAdvanced_Excel
 					throw new ArgumentException("The range " + ssRange + " overlaps the table '" + existing.Name + "' (" + ex.Address + "). Tables can't overlap.", nameof(ssRange));
 				}
 			}
+
+			int colCount = endCol - startCol + 1;
+			string[] resolvedHeaders = null;
+			if (ssShowHeader)
+			{
+				resolvedHeaders = new string[colCount];
+				var seenHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				for (int i = 0; i < colCount; i++)
+				{
+					string header = ws.GetValue<string>(startRow, startCol + i);
+					if (!string.IsNullOrEmpty(header))
+					{
+						if (!seenHeaders.Add(header))
+						{
+							throw new ArgumentException("Duplicate table header '" + header + "' in range " + ssRange + ". Every column in the header row must have a unique name.", nameof(ssRange));
+						}
+						resolvedHeaders[i] = header;
+					}
+				}
+				// Assign non-colliding ColumnN names for empty header cells so EPPlus's case-sensitive
+				// defaults cannot collide with explicit headers (e.g. an empty A1 next to "Column1").
+				for (int i = 0; i < colCount; i++)
+				{
+					if (resolvedHeaders[i] == null)
+					{
+						int n = i + 1;
+						string candidate;
+						do
+						{
+							candidate = "Column" + n++;
+						}
+						while (!seenHeaders.Add(candidate));
+						resolvedHeaders[i] = candidate;
+					}
+				}
+			}
+
 			var table = ws.Tables.Add(ws.Cells[ssRange], ssTableName);
+			SyncTableColumnNames(table, resolvedHeaders);
 			table.TableStyle = ParseEnum(ssTableStyle, OfficeOpenXml.Table.TableStyles.Medium2);
 			table.ShowHeader = ssShowHeader;
 			table.ShowTotal = ssShowTotal;
 			table.ShowFilter = ssShowHeader && ssShowFilter;
 		} // MssWorksheet_AddTable
+
+		// Updates <tableColumn name="..."> in the freshly created table XML before table.Columns
+		// is built (its lookup dictionary is case-insensitive, whereas EPPlus's GetStartXml is
+		// case-sensitive and only checks earlier columns).
+		private static void SyncTableColumnNames(OfficeOpenXml.Table.ExcelTable table, string[] resolvedHeaders)
+		{
+			var ns = new System.Xml.XmlNamespaceManager(table.TableXml.NameTable);
+			ns.AddNamespace("d", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
+			var colNodes = table.TableXml.SelectNodes("//d:tableColumns/d:tableColumn", ns);
+			if (colNodes == null)
+			{
+				return;
+			}
+
+			if (resolvedHeaders != null)
+			{
+				for (int i = 0; i < colNodes.Count && i < resolvedHeaders.Length; i++)
+				{
+					if (colNodes[i] is System.Xml.XmlElement colEl && colEl.GetAttribute("name") != resolvedHeaders[i])
+					{
+						colEl.SetAttribute("name", resolvedHeaders[i]);
+					}
+				}
+			}
+			else
+			{
+				// ShowHeader is false: row 1 is data, not headers, so keep cells untouched and
+				// deduplicate only the internal XML column names case-insensitively.
+				var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				for (int i = 0; i < colNodes.Count; i++)
+				{
+					if (colNodes[i] is System.Xml.XmlElement colEl)
+					{
+						string name = colEl.GetAttribute("name");
+						if (string.IsNullOrEmpty(name) || !seen.Add(name))
+						{
+							int n = i + 1;
+							string candidate;
+							do
+							{
+								candidate = "Column" + n++;
+							}
+							while (!seen.Add(candidate));
+							colEl.SetAttribute("name", candidate);
+						}
+					}
+				}
+			}
+		}
 
 		/// <summary>
 		/// Add a clickable hyperlink to a cell, pointing to a URL, with optional display text shown in place of the raw link.
@@ -841,6 +1009,16 @@ namespace OutSystems.NssAdvanced_Excel
             // Select the worksheet
             ExcelWorksheet ws;
             ws = AsWorksheet(ssWorksheet);
+
+            // Row and column are 1-based (1, 1 removes the freeze); checked before the sheet changes
+            if (ssRow < 1 || ssRow > ExcelPackage.MaxRows)
+            {
+                throw new ArgumentException("Row must be between 1 and " + ExcelPackage.MaxRows + ".", nameof(ssRow));
+            }
+            if (ssColumn < 1 || ssColumn > ExcelPackage.MaxColumns)
+            {
+                throw new ArgumentException("Column must be between 1 and " + ExcelPackage.MaxColumns + ".", nameof(ssColumn));
+            }
 
             // Freeze selected rows and columns
             ws.View.FreezePanes(ssRow, ssColumn);
@@ -1100,17 +1278,17 @@ namespace OutSystems.NssAdvanced_Excel
                 {
                     throw new ArgumentException("The dropdown needs at least one item in ItemsList, or a range of cells in ItemsAddress.", nameof(ssItemsList));
                 }
-                // Excel limits an inline validation list to 255 characters in total (items plus
-                // separators). Beyond that Excel silently drops or repairs the dropdown, so fail
-                // clearly here instead.
-                int totalLength = 0;
+                // Excel limits an inline validation list formula to 255 characters including the
+                // surrounding quotes, leaving at most 253 characters for the items joined with
+                // commas. Refuse anything longer before adding the rule so no partial rule is left.
+                int joinedLength = ssItemsList.Count - 1;
                 for (int i = 0; i < ssItemsList.Count; i++)
                 {
-                    totalLength += (ssItemsList[i].ssSTItems.ssItemText ?? "").Length + 1;
+                    joinedLength += (ssItemsList[i].ssSTItems.ssItemText ?? "").Length;
                 }
-                if (totalLength > 256)
+                if (joinedLength > 253)
                 {
-                    throw new ArgumentException("The dropdown items exceed Excel's 255-character limit for inline validation lists. Write the items to a range of cells and pass that range in ItemsAddress instead.", nameof(ssItemsList));
+                    throw new ArgumentException("The dropdown items exceed the 253-character limit for inline validation lists (items joined with commas). Write the items to a range of cells and pass that range in ItemsAddress instead.", nameof(ssItemsList));
                 }
             }
 
@@ -1752,18 +1930,23 @@ namespace OutSystems.NssAdvanced_Excel
         } // MssWorksheet_SelectByName
 
         /// <summary>
-        /// 
+        /// Delete a worksheet by name. Throws if the worksheet does not exist, or if it is the only worksheet or the last visible worksheet in the workbook.
         /// </summary>
         /// <param name="ssWorkbook"></param>
         /// <param name="ssNameToDelete"></param>
         public void MssWorksheet_DeleteByName(object ssWorkbook, string ssNameToDelete)
         {
             ExcelPackage ee = AsWorkbook(ssWorkbook);
-            ee.Workbook.Worksheets.Delete(ssNameToDelete);
+            ExcelWorksheet ws = ee.Workbook.Worksheets[ssNameToDelete];
+            if (ws == null)
+            {
+                throw new ArgumentException($"Could not find worksheet to delete '{ssNameToDelete}'.", nameof(ssNameToDelete));
+            }
+            DeleteWorksheet(ee, ws, nameof(ssNameToDelete));
         } // MssWorksheet_DeleteByName
 
         /// <summary>
-        /// 
+        /// Delete a worksheet by 1-based index. Throws if the index is out of range, or if it is the only worksheet or the last visible worksheet in the workbook.
         /// </summary>
         /// <param name="ssWorkbook"></param>
         /// <param name="ssIndexToDelete"></param>
@@ -1774,8 +1957,21 @@ namespace OutSystems.NssAdvanced_Excel
             {
                 throw new ArgumentException($"Worksheet index {ssIndexToDelete} does not exist: the workbook has {p.Workbook.Worksheets.Count} worksheet(s), numbered from 1.", nameof(ssIndexToDelete));
             }
-            p.Workbook.Worksheets.Delete(ssIndexToDelete);
+            DeleteWorksheet(p, p.Workbook.Worksheets[ssIndexToDelete], nameof(ssIndexToDelete));
         } // MssWorksheet_DeleteByIndex
+
+        private static void DeleteWorksheet(ExcelPackage p, ExcelWorksheet ws, string paramName)
+        {
+            if (p.Workbook.Worksheets.Count <= 1)
+            {
+                throw new ArgumentException("Cannot delete the only worksheet: a workbook must contain at least one worksheet.", paramName);
+            }
+            if (!Util.HasOtherVisibleSheet(ws))
+            {
+                throw new ArgumentException("At least one worksheet must stay visible: Excel can't open a workbook whose sheets are all hidden.", paramName);
+            }
+            p.Workbook.Worksheets.Delete(ws);
+        }
 
         /// <summary>
         /// 
@@ -2002,7 +2198,19 @@ namespace OutSystems.NssAdvanced_Excel
         {
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
 
-            ws.Protection.IsProtected = ssProtectionOptions.ssSTProtection.ssIsProtected;
+            // EPPlus 4.5's ExcelSheetProtection setters call SetXmlNodeBool(..., removeIf), which
+            // deletes the whole sheetProtection element when an attribute set back to its default
+            // already exists (IsProtected = true sets objects and scenarios, dropping the element on
+            // an already-protected sheet). Remove any existing element first while preserving its
+            // password attributes so they survive when no new password is supplied.
+            Dictionary<string, string> keptPassword = Util.ClearSheetProtection(ws);
+
+            if (!ssProtectionOptions.ssSTProtection.ssIsProtected)
+            {
+                return;
+            }
+
+            ws.Protection.IsProtected = true;
 
             ws.Protection.AllowAutoFilter = ssProtectionOptions.ssSTProtection.ssAllowAutoFilter;
             ws.Protection.AllowDeleteColumns = ssProtectionOptions.ssSTProtection.ssAllowDeleteColumns;
@@ -2020,13 +2228,18 @@ namespace OutSystems.NssAdvanced_Excel
             ws.Protection.AllowSelectUnlockedCells = ssProtectionOptions.ssSTProtection.ssAllowSelectUnlockedCells;
             ws.Protection.AllowSort = ssProtectionOptions.ssSTProtection.ssAllowSort;
 
-            if (!string.IsNullOrEmpty(ssPassword))
+            // a blank password counts as empty: EPPlus would trim it to nothing and drop the password
+            if (!string.IsNullOrWhiteSpace(ssPassword))
             {
                 ws.Protection.SetPassword(ssPassword);
             }
-            else if (!string.IsNullOrEmpty(ssProtectionOptions.ssSTProtection.ssPassword))
+            else if (!string.IsNullOrWhiteSpace(ssProtectionOptions.ssSTProtection.ssPassword))
             {
                 ws.Protection.SetPassword(ssProtectionOptions.ssSTProtection.ssPassword);
+            }
+            else if (keptPassword != null)
+            {
+                Util.RestoreSheetPasswordAttributes(ws, keptPassword);
             }
         } // MssWorksheet_Protect
 
@@ -2195,7 +2408,7 @@ namespace OutSystems.NssAdvanced_Excel
         } // MssConditionalFormatting_DeleteAllRules
 
         /// <summary>
-        /// Add a comment to a cell
+        /// Add a comment to a cell. If the cell already has a comment, that comment is updated with the new text, author and autofit.
         /// </summary>
         /// <param name="ssWorksheet">The worksheet to work with.</param>
         /// <param name="ssRowNumber">The row number of the cell to add the comment to.</param>
@@ -2206,7 +2419,27 @@ namespace OutSystems.NssAdvanced_Excel
         public void MssComment_Add(object ssWorksheet, int ssRowNumber, int ssColumnNumber, string ssText, string ssAuthor, bool ssAutofit)
         {
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
-            ExcelComment comment = ws.Comments.Add(ws.Cells[ssRowNumber, ssColumnNumber], ssText, ssAuthor);
+            // A cell holds one comment: a second call updates the first instead of adding another.
+            ExcelComment comment = ws.Cells[ssRowNumber, ssColumnNumber].Comment;
+            if (comment != null)
+            {
+                // EPPlus 4.5's Text setter keeps every other extra run, so drop the extra runs first.
+                while (comment.RichText.Count > 1)
+                {
+                    comment.RichText.RemoveAt(comment.RichText.Count - 1);
+                }
+                comment.Text = ssText;
+                string oldAuthor = comment.Author;
+                comment.Author = ssAuthor;
+                if (!string.Equals(oldAuthor, ssAuthor, StringComparison.Ordinal))
+                {
+                    RemoveUnusedCommentAuthors(ws);
+                }
+            }
+            else
+            {
+                comment = ws.Comments.Add(ws.Cells[ssRowNumber, ssColumnNumber], ssText, ssAuthor);
+            }
             comment.AutoFit = ssAutofit;
         } // MssComment_Add
 
@@ -2272,6 +2505,71 @@ namespace OutSystems.NssAdvanced_Excel
                     addr.Start.Column >= startCol && addr.Start.Column <= endCol)
                 {
                     ws.Comments.RemoveAt(i);
+                }
+            }
+
+            RemoveUnusedCommentAuthors(ws);
+        }
+
+        /// <summary>
+        /// Removes authors that no comment on the sheet uses any more, as left behind when a comment is
+        /// replaced or deleted, and renumbers each comment's authorId to match. EPPlus keeps the list in
+        /// the comments part and reads an author by its position, so the ids must follow the list.
+        /// </summary>
+        private static void RemoveUnusedCommentAuthors(ExcelWorksheet ws)
+        {
+            if (ws == null || ws.Comments == null || ws.Comments.CommentXml == null)
+            {
+                return;
+            }
+
+            System.Xml.XmlDocument doc = ws.Comments.CommentXml;
+            System.Xml.XmlNamespaceManager ns = new System.Xml.XmlNamespaceManager(doc.NameTable);
+            ns.AddNamespace("d", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
+            System.Xml.XmlNode authors = doc.SelectSingleNode("/d:comments/d:authors", ns);
+            if (authors == null)
+            {
+                return;
+            }
+
+            System.Xml.XmlNodeList authorNodes = authors.SelectNodes("d:author", ns);
+            System.Xml.XmlNodeList commentNodes = doc.SelectNodes("/d:comments/d:commentList/d:comment", ns);
+            bool[] used = new bool[authorNodes.Count];
+            foreach (System.Xml.XmlNode c in commentNodes)
+            {
+                int id;
+                System.Xml.XmlAttribute a = c.Attributes["authorId"];
+                if (a != null && int.TryParse(a.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out id) && id >= 0 && id < used.Length)
+                {
+                    used[id] = true;
+                }
+            }
+
+            int[] newId = new int[used.Length];
+            int next = 0;
+            for (int i = 0; i < used.Length; i++)
+            {
+                newId[i] = used[i] ? next++ : -1;
+            }
+            if (next == used.Length)
+            {
+                return; // every author is still in use
+            }
+
+            foreach (System.Xml.XmlNode c in commentNodes)
+            {
+                int id;
+                System.Xml.XmlAttribute a = c.Attributes["authorId"];
+                if (a != null && int.TryParse(a.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out id) && id >= 0 && id < used.Length)
+                {
+                    a.Value = newId[id].ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+            }
+            for (int i = authorNodes.Count - 1; i >= 0; i--)
+            {
+                if (!used[i])
+                {
+                    authors.RemoveChild(authorNodes[i]);
                 }
             }
         }
@@ -2762,8 +3060,8 @@ namespace OutSystems.NssAdvanced_Excel
                     break;
                 case eExcelConditionalFormattingRuleType.Between:
                     var between = ws.ConditionalFormatting.AddBetween(address);
-                    between.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
-                    between.Formula2 = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula2;
+                    between.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
+                    between.Formula2 = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula2);
                     ApplyRuleCommon(between, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.ContainsBlanks:
@@ -2787,38 +3085,38 @@ namespace OutSystems.NssAdvanced_Excel
                     break;
                 case eExcelConditionalFormattingRuleType.Equal:
                     var equal = ws.ConditionalFormatting.AddEqual(address);
-                    equal.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
+                    equal.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
                     ApplyRuleCommon(equal, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.Expression:
                     var expression = ws.ConditionalFormatting.AddExpression(address);
-                    expression.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
+                    expression.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
                     ApplyRuleCommon(expression, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.GreaterThan:
                     var gt = ws.ConditionalFormatting.AddGreaterThan(address);
-                    gt.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
+                    gt.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
                     ApplyRuleCommon(gt, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.GreaterThanOrEqual:
                     var gte = ws.ConditionalFormatting.AddGreaterThanOrEqual(address);
-                    gte.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
+                    gte.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
                     ApplyRuleCommon(gte, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.LessThan:
                     var lt = ws.ConditionalFormatting.AddLessThan(address);
-                    lt.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
+                    lt.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
                     ApplyRuleCommon(lt, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.LessThanOrEqual:
                     var lte = ws.ConditionalFormatting.AddLessThanOrEqual(address);
-                    lte.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
+                    lte.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
                     ApplyRuleCommon(lte, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.NotBetween:
                     var notBetween = ws.ConditionalFormatting.AddNotBetween(address);
-                    notBetween.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
-                    notBetween.Formula2 = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula2;
+                    notBetween.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
+                    notBetween.Formula2 = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula2);
                     ApplyRuleCommon(notBetween, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.NotContains:
@@ -2836,7 +3134,7 @@ namespace OutSystems.NssAdvanced_Excel
                     break;
                 case eExcelConditionalFormattingRuleType.NotEqual:
                     var notEqual = ws.ConditionalFormatting.AddNotEqual(address);
-                    notEqual.Formula = ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula;
+                    notEqual.Formula = RuleFormula(ssConditionalFormatRecord.ssSTConditionalFormatItem.ssFormula);
                     ApplyRuleCommon(notEqual, ssConditionalFormatRecord);
                     break;
                 case eExcelConditionalFormattingRuleType.UniqueValues:
@@ -3129,26 +3427,41 @@ namespace OutSystems.NssAdvanced_Excel
                 Util.ValidateFormatNumbers(ssCellFormat.ssSTCellFormat);
             }
 
+            // Convert the value first, so a value that does not fit the type throws before the cell changes.
+            string cellType = ssCellType.ToLower();
+            object converted;
+            switch (cellType)
+            {
+                case "integer": converted = Convert.ToInt32(ssCellValue, System.Globalization.CultureInfo.InvariantCulture); break;
+                case "datetime": converted = Convert.ToDateTime(ssCellValue, System.Globalization.CultureInfo.InvariantCulture); break;
+                case "decimal": converted = Convert.ToDecimal(ssCellValue, System.Globalization.CultureInfo.InvariantCulture); break;
+                case "boolean": converted = Convert.ToBoolean(ssCellValue, System.Globalization.CultureInfo.InvariantCulture); break;
+                case "formula": converted = ssCellValue.TrimStart('='); break;
+                default: converted = ssCellValue; break;
+            }
+
             // A value replaces a formula. SetValue keeps the formula, and Excel would recalculate it on
             // open, silently losing the value.
-            if (!string.Equals(ssCellType, "formula", StringComparison.OrdinalIgnoreCase))
+            if (cellType != "formula")
             {
                 ClearFormulas(ws, address.Start.Row, address.Start.Column, address.End.Row, address.End.Column);
             }
 
-            switch (ssCellType.ToLower())
+            switch (cellType)
             {
-                case "integer": ws.SetValue(address.Address, Convert.ToInt32(ssCellValue, System.Globalization.CultureInfo.InvariantCulture)); break;
+                case "integer":
+                case "decimal":
+                case "boolean":
+                    ws.SetValue(address.Address, converted);
+                    break;
                 case "datetime":
-                    ws.SetValue(address.Address, Convert.ToDateTime(ssCellValue, System.Globalization.CultureInfo.InvariantCulture));
+                    ws.SetValue(address.Address, converted);
                     Util.FormatDateCells(ws, address.Start.Row, address.Start.Column, address.Start.Row, address.Start.Column);
                     break;
-                case "decimal": ws.SetValue(address.Address, Convert.ToDecimal(ssCellValue, System.Globalization.CultureInfo.InvariantCulture)); break;
-                case "boolean": ws.SetValue(address.Address, Convert.ToBoolean(ssCellValue, System.Globalization.CultureInfo.InvariantCulture)); break;
-                case "formula": ws.Cells[address.Address].Formula = ssCellValue.TrimStart('='); break;
+                case "formula": ws.Cells[address.Address].Formula = (string)converted; break;
                 case "text":
                     ssCellFormat.ssSTCellFormat.ssNumberFormat = "@"; /// Formats the cell as text. Ref: https://stackoverflow.com/a/30095442
-                    ws.SetValue(address.Address, ssCellValue);
+                    ws.SetValue(address.Address, converted);
                     if (ssPreserveFormat)
                     {
                         // ApplyFormatToRange is skipped below when preserving formatting,
@@ -3156,7 +3469,7 @@ namespace OutSystems.NssAdvanced_Excel
                         ws.Cells[address.Address].Style.Numberformat.Format = "@";
                     }
                     break;
-                default: ws.SetValue(address.Address, ssCellValue); break;
+                default: ws.SetValue(address.Address, converted); break;
             }
 
             if (!ssPreserveFormat)
@@ -3235,7 +3548,7 @@ namespace OutSystems.NssAdvanced_Excel
         } // MssWorksheet_Select
 
         /// <summary>
-        /// Delete a worksheet in a workbook by specifying either the index, or the name of the worksheet.
+        /// Delete a worksheet in a workbook by specifying either the index, or the name of the worksheet. Throws if the worksheet is the only worksheet or the last visible worksheet in the workbook.
         /// </summary>
         /// <param name="ssWorkbook">The workbook from which you want to delete the worksheet</param>
         /// <param name="ssIndexToDelete">The index of the worksheet to delete. Set to 0 if using the worksheet name to delete</param>
@@ -3254,11 +3567,11 @@ namespace OutSystems.NssAdvanced_Excel
             }
             if (ssIndexToDelete == 0)
             {
-                ee.Workbook.Worksheets.Delete(ssNameToDelete);
+                MssWorksheet_DeleteByName(ssWorkbook, ssNameToDelete);
             }
-            if (ssIndexToDelete > 0)
+            else
             {
-                ee.Workbook.Worksheets.Delete(ssIndexToDelete);
+                MssWorksheet_DeleteByIndex(ssWorkbook, ssIndexToDelete);
             }
         }
 
@@ -4454,6 +4767,16 @@ namespace OutSystems.NssAdvanced_Excel
         }
 
         /// <summary>
+        /// A conditional formatting formula is stored without the leading "=" (as for a cell formula): trims the text and removes one leading "=".
+        /// </summary>
+        private static string RuleFormula(string formula)
+        {
+            if (formula == null) return null;
+            string f = formula.Trim();
+            return f.StartsWith("=") ? f.Substring(1) : formula;
+        }
+
+        /// <summary>
         /// Apply the priority, stop-if-true and dxf style shared by every style-based
         /// conditional-formatting rule, so each case in MssConditionalFormatting_AddRule
         /// doesn't repeat the same three lines.
@@ -4471,6 +4794,65 @@ namespace OutSystems.NssAdvanced_Excel
         private static string ToHexColor(System.Drawing.Color c)
         {
             return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+        }
+
+        /// <summary>
+        /// Parse a data-validation Operator name (case-insensitive). Empty means between; any unknown
+        /// name throws ArgumentException listing the valid operator names.
+        /// </summary>
+        private static OfficeOpenXml.DataValidation.ExcelDataValidationOperator ParseValidationOperator(string value)
+        {
+            string opText = (value ?? "").Trim();
+            if (opText.Length == 0)
+            {
+                return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.between;
+            }
+            switch (opText.ToLowerInvariant())
+            {
+                case "between":            return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.between;
+                case "notbetween":         return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.notBetween;
+                case "equal":              return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.equal;
+                case "notequal":           return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.notEqual;
+                case "greaterthan":        return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.greaterThan;
+                case "lessthan":           return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.lessThan;
+                case "greaterthanorequal": return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.greaterThanOrEqual;
+                case "lessthanorequal":    return OfficeOpenXml.DataValidation.ExcelDataValidationOperator.lessThanOrEqual;
+                default:
+                    throw new ArgumentException(
+                        "Invalid Operator '" + opText + "'. Use between, notBetween, equal, notEqual, greaterThan, lessThan, greaterThanOrEqual, or lessThanOrEqual.",
+                        "ssValidation");
+            }
+        }
+
+        private static int ParseValidationInt(string value, string fieldName)
+        {
+            int parsed;
+            if (!int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out parsed))
+            {
+                throw new ArgumentException(fieldName + " '" + value + "' is not a valid integer.", "ssValidation");
+            }
+            return parsed;
+        }
+
+        private static double ParseValidationDouble(string value, string fieldName)
+        {
+            double parsed;
+            if (!double.TryParse(value, System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture, out parsed)
+                || double.IsNaN(parsed) || double.IsInfinity(parsed))
+            {
+                throw new ArgumentException(fieldName + " '" + value + "' is not a valid decimal number (use invariant format, e.g. 12.34).", "ssValidation");
+            }
+            return parsed;
+        }
+
+        private static DateTime ParseValidationDateTime(string value, string fieldName)
+        {
+            DateTime parsed;
+            if (!DateTime.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsed))
+            {
+                throw new ArgumentException(fieldName + " '" + value + "' is not a valid date/time (use invariant format, e.g. yyyy-MM-dd).", "ssValidation");
+            }
+            return parsed;
         }
 
         /// <summary>
