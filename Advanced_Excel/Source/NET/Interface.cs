@@ -8,1237 +8,1015 @@ namespace OutSystems.NssAdvanced_Excel {
 	public interface IssAdvanced_Excel {
 
 		/// <summary>
-		/// Opens an existing workbook for editing by either specifying a name or the binary data.
+		/// Opens an .xlsx from a local path, an http(s) URL or Binary_Data. FileName is used when both are given. Throws for a file over 100 MB, a damaged file, or a missing or wrong Password.
 		/// </summary>
-		/// <param name="ssFileName">Location of the file that you want to open. Set to empty string &quot;&quot; when using binary data. URLs on local or private networks and files on network shares are not allowed.</param>
-		/// <param name="ssBinary_Data">Binary data of the file that you want to open. Set to nullbinary() if using FileName</param>
-		/// <param name="ssPassword">Password for an encrypted/protected file. Leave empty for normal files.</param>
-		/// <param name="ssWorkbook">The workbook that you want to work with.</param>
+		/// <param name="ssFileName">Local path or http(s) URL of the .xlsx file; empty uses Binary_Data. URLs on local or private networks and files on network shares are not allowed.</param>
+		/// <param name="ssBinary_Data">Content of the .xlsx file. Only used when FileName is empty; pass NullBinary() when opening by FileName.</param>
+		/// <param name="ssPassword">Password of an encrypted workbook, such as one from Workbook_SaveWithPassword. Leave empty for a normal file.</param>
+		/// <param name="ssWorkbook">The opened workbook. Release it with Workbook_Close when done.</param>
 		void MssWorkbook_Open(string ssFileName, byte[] ssBinary_Data, string ssPassword, out object ssWorkbook);
 
 		/// <summary>
-		/// Select a worksheet by its index or by its name
+		/// Returns a worksheet found by 1-based WorksheetIndex or by WorksheetName. When WorksheetIndex is above 0 it is used and the name is ignored. Throws when both are empty.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook wherein the worksheet exists</param>
-		/// <param name="ssWorksheetIndex">The index of the worksheet to find. Indexes start at 1</param>
-		/// <param name="ssWorksheetName">The name of the worksheet to find</param>
-		/// <param name="ssWorksheet">This is the worksheet object that you have been looking for,</param>
+		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
+		/// <param name="ssWorksheetIndex">1-based position of the worksheet. 0 finds it by WorksheetName instead.</param>
+		/// <param name="ssWorksheetName">Name of the worksheet. Only used when WorksheetIndex is 0.</param>
+		/// <param name="ssWorksheet">The worksheet found.</param>
 		void MssWorksheet_Select(object ssWorkbook, int ssWorksheetIndex, string ssWorksheetName, out object ssWorksheet);
 
 		/// <summary>
-		/// Creates a new excel workbook, optionally specifying the name of the fiirst sheet.
+		/// Creates a new workbook in memory. Without SheetNames it has NumberOfSheets sheets (at least one), named from FirstSheetName; with SheetNames it has exactly those sheets, in Index order. Throws for a sheet name Excel doesn&apos;t allow.
 		/// </summary>
-		/// <param name="ssNumberOfSheets">The number of sheets to add. Sheet names will be auto generated, i.e. Sheet1, Sheet2.</param>
-		/// <param name="ssFirstSheetName">Specify the name of the initial sheet in the workbook. Default = &quot;Sheet1&quot;</param>
-		/// <param name="ssSheetNames">List of new sheets to add, with at least a name specified. The index, if specified, will be used to add sheets in that order.
-		/// FirstSheetName and NrSheets are ignored if SheetNames is populated</param>
-		/// <param name="ssWorkbook">The newly created workbook</param>
+		/// <param name="ssNumberOfSheets">Number of sheets when SheetNames is empty; 0 or 1 creates one. The extra sheets are numbered after the first: with Sheet1 they are Sheet2, Sheet3 and so on.</param>
+		/// <param name="ssFirstSheetName">Name of the first sheet; empty means Sheet1. At most 31 characters, without : \ / ? * [ ], and not starting or ending with an apostrophe. Ignored when SheetNames is filled.</param>
+		/// <param name="ssSheetNames">Sheets to create, each with a Name and an Index, added in ascending Index order. When filled, FirstSheetName and NumberOfSheets are ignored.</param>
+		/// <param name="ssWorkbook">The new workbook. Release it with Workbook_Close when done.</param>
 		void MssWorkbook_Create(int ssNumberOfSheets, string ssFirstSheetName, RLNewSheetRecordList ssSheetNames, out object ssWorkbook);
 
 		/// <summary>
-		/// Get the in-memory binary data of the specified workbook
+		/// Returns the workbook as .xlsx binary data. The workbook stays open, and worksheets taken from it earlier can still be used.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook you want the binary data for</param>
-		/// <param name="ssBinaryData">The binary data of the file</param>
+		/// <param name="ssWorkbook">The workbook to save.</param>
+		/// <param name="ssBinaryData">The .xlsx file content, not encrypted.</param>
 		void MssWorkbook_GetBinaryData(object ssWorkbook, out byte[] ssBinaryData);
 
 		/// <summary>
-		/// Rename a worksheet
+		/// Renames a worksheet. Throws, and keeps the old name, if the new one is longer than 31 characters, contains : \ / ? * [ ], or starts or ends with an apostrophe.
 		/// </summary>
-		/// <param name="ssWorksheet"></param>
-		/// <param name="ssName">The new name for the spreadsheet</param>
+		/// <param name="ssWorksheet">The worksheet to rename.</param>
+		/// <param name="ssName">The new name: at most 31 characters, without : \ / ? * [ ], and not starting or ending with an apostrophe.</param>
 		void MssWorksheet_Rename(object ssWorksheet, string ssName);
 
 		/// <summary>
-		/// Closes the excel workbook
+		/// Releases the workbook and the memory it uses. Does nothing when Workbook is empty. Don&apos;t use the workbook or its worksheets afterwards.
 		/// </summary>
-		/// <param name="ssWorkbook"></param>
+		/// <param name="ssWorkbook">The workbook to close. An empty value is ignored.</param>
 		void MssWorkbook_Close(object ssWorkbook);
 
 		/// <summary>
-		/// Hides / Shows a Column passed by index
+		/// Hides or shows one column. A column shown again keeps its width, or gets the default width if its width was 0. The values in a hidden column are kept.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet you want to work with.</param>
-		/// <param name="ssColumn">The index of the column within the worksheet that you want to hide/show.</param>
-		/// <param name="ssHidden">A Boolean value, set to True to hide the column, and to False to show the column.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssColumn">1-based column number (A = 1).</param>
+		/// <param name="ssHidden">True hides the column, False shows it.</param>
 		void MssColumn_Hide_Show(object ssWorksheet, int ssColumn, bool ssHidden);
 
 		/// <summary>
-		/// Reads the value of a cell.
+		/// Returns the value of one cell, given by CellName or by CellRow and CellColumn (CellName wins when both are set), as text. An empty cell gives an empty text. Throws for an invalid address or a cell outside the sheet.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssCellName">Name of the cell to read from, i.e. A4. Required if CellRow and CellNumber set to 0.</param>
-		/// <param name="ssCellRow">Row number of the cell to read from. Required if CellName not set.</param>
-		/// <param name="ssCellColumn">Column number of the cell to read from. Required if CellName not set.</param>
-		/// <param name="ssCellValue">The value in the cell, as text.</param>
-		/// <param name="ssReadText">If true always reads the cell value as text</param>
+		/// <param name="ssWorksheet">The worksheet to read from.</param>
+		/// <param name="ssCellName">Cell address such as A4, or Sheet1!A4 when Sheet1 is this worksheet. When set, CellRow and CellColumn are ignored.</param>
+		/// <param name="ssCellRow">1-based row number, from 1 to 1048576. Used with CellColumn when CellName is empty.</param>
+		/// <param name="ssCellColumn">1-based column number, from 1 to 16384 (A = 1). Used with CellRow when CellName is empty.</param>
+		/// <param name="ssCellValue">The cell value as text. Empty when the cell is empty.</param>
+		/// <param name="ssReadText">True returns the cell as Excel shows it, with its number format (TRUE or FALSE for a boolean). False returns the stored value, with a full stop as decimal separator on any server.</param>
 		void MssCell_Read(object ssWorksheet, string ssCellName, int ssCellRow, int ssCellColumn, out string ssCellValue, bool ssReadText);
 
 		/// <summary>
-		/// Set protection on an Excel Worksheet
+		/// Applies the protection settings in ProtectionOptions to the worksheet and sets its password when one is given. The sheet is protected only when ProtectionOptions.IsProtected is True; a password alone does not protect it.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet to protect</param>
-		/// <param name="ssPassword">DEPRECATED
-		/// Can be used for backwards compatibility with Excel_Package
-		/// 
-		/// Password to protect the worksheet with.
-		/// </param>
-		/// <param name="ssProtectionOptions">Options to set when protecting the worksheet</param>
+		/// <param name="ssWorksheet">The worksheet to protect or unprotect.</param>
+		/// <param name="ssPassword">Password for the worksheet. When empty, ProtectionOptions.Password is used; when both are empty the password is not changed.</param>
+		/// <param name="ssProtectionOptions">Whether the sheet is protected and what users may still do on it. Every Allow flag is written as given, so False turns off a flag that was on.</param>
 		void MssWorksheet_Protect(object ssWorksheet, string ssPassword, RCProtectionRecord ssProtectionOptions);
 
 		/// <summary>
-		/// Write a converted value to a cell.
+		/// Writes one value to a cell, given by CellName or by CellRow and CellColumn (these win when both are set), converted by CellType. Replaces any formula in the cell. Applies CellFormat unless PreserveFormat is True.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides </param>
-		/// <param name="ssCellName">Name of the cell to write to, i.e. A4. Required if CellRow and CellColumn not set</param>
-		/// <param name="ssCellRow">Row number of the cell to write to. Required if CellName not set.</param>
-		/// <param name="ssCellColumn">Column number of the cell to write to. Required if CellName not set.</param>
-		/// <param name="ssCellValue">The value to write to the cell</param>
-		/// <param name="ssCellType">Type can be:
-		/// general (default if empty)
-		/// text,
-		/// datetime,
-		/// integer,
-		/// decimal,
-		/// boolean,
-		/// formula</param>
-		/// <param name="ssPreserveFormat">Default value is False. If set to True, the CellFormat parameter is ignored.
-		/// </param>
-		/// <param name="ssCellFormat">CellFormat for the target cell</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssCellName">Cell address such as A4. Used when CellRow and CellColumn are not both set.</param>
+		/// <param name="ssCellRow">1-based row number, from 1 to 1048576. Used with CellColumn instead of CellName; 0 means not set.</param>
+		/// <param name="ssCellColumn">1-based column number, from 1 to 16384 (A = 1). Used with CellRow instead of CellName; 0 means not set.</param>
+		/// <param name="ssCellValue">The value to write, as text; CellType says how it is converted. For a formula, a leading = is removed.</param>
+		/// <param name="ssCellType">text, integer, decimal, boolean, datetime or formula, in any case. Numbers and dates are read in invariant format (1.5, 2024-01-31). text also formats the cell as text. Empty or any other value writes the text as it is.</param>
+		/// <param name="ssPreserveFormat">True writes only the value and keeps the cell&apos;s formatting; CellFormat is ignored. False applies CellFormat.</param>
+		/// <param name="ssCellFormat">Formatting applied when PreserveFormat is False. Empty font, colour, fill and number format leave those unchanged, but flags such as Bold and Locked are always set from it.</param>
 		void MssCell_Write(object ssWorksheet, string ssCellName, int ssCellRow, int ssCellColumn, string ssCellValue, string ssCellType, bool ssPreserveFormat, RCCellFormatRecord ssCellFormat);
 
 		/// <summary>
-		/// Write a dataset to a range of cells.
-		/// Accepts format for the target cells
+		/// Writes a record list from RowStart and ColumnStart: one row per record, one column per attribute, with the attribute names as a first row when ExportHeaders is True. Replaces formulas and applies CellFormat. An empty list writes nothing.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet to write to</param>
-		/// <param name="ssRowStart">Start row (integer)</param>
-		/// <param name="ssColumnStart">Start column (integer)</param>
-		/// <param name="ssDataSet">Data to write</param>
-		/// <param name="ssCellFormat">CellFormat for the target cells</param>
-		/// <param name="ssExportHeaders">True to include headers in export file. Default value = False</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssRowStart">1-based row of the first cell written. With ExportHeaders True this row holds the headers.</param>
+		/// <param name="ssColumnStart">1-based column of the first cell written (A = 1).</param>
+		/// <param name="ssDataSet">A list of a record or structure; anything else throws. Dates become Excel dates, and dates on or before 1901-01-01 (such as NullDate()) are left empty.</param>
+		/// <param name="ssCellFormat">Formatting applied to the written cells. Empty font, colour, fill and number format leave those unchanged, but flags such as Bold and Locked are always set from it.</param>
+		/// <param name="ssExportHeaders">True writes the attribute names as a first row. False writes the data only.</param>
 		void MssCell_WriteRange(object ssWorksheet, int ssRowStart, int ssColumnStart, object ssDataSet, RCCellFormatRecord ssCellFormat, bool ssExportHeaders);
 
 		/// <summary>
-		/// Get the name of the given worksheet
+		/// Returns the name of a worksheet, as shown on its tab.
 		/// </summary>
-		/// <param name="ssWorksheet"></param>
-		/// <param name="ssWorksheetName"></param>
+		/// <param name="ssWorksheet">The worksheet whose name is read.</param>
+		/// <param name="ssWorksheetName">The name of the worksheet.</param>
 		void MssWorksheet_GetName(object ssWorksheet, out string ssWorksheetName);
 
 		/// <summary>
-		/// Get all properties of the workbook
+		/// Returns the properties of every worksheet, in order: 1-based index, name, used range and tab colour. For document properties such as Title and Author, use Excel_GetProperties.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook</param>
-		/// <param name="ssProperties"></param>
+		/// <param name="ssWorkbook">The workbook to read.</param>
+		/// <param name="ssProperties">A list with one record per worksheet, the same as Worksheet_GetProperties returns. An empty sheet has an empty Dimension.</param>
 		void MssWorkbook_GetProperties(object ssWorkbook, out RCWorkbookRecord ssProperties);
 
 		/// <summary>
-		/// Get the properties of the given worksheet
+		/// Returns a worksheet&apos;s 1-based position, name, used range and tab colour. An empty sheet gives a used range of 0 rows and columns with empty addresses.
 		/// </summary>
-		/// <param name="ssWorksheet"></param>
-		/// <param name="ssProperties"></param>
+		/// <param name="ssWorksheet">The worksheet to describe.</param>
+		/// <param name="ssProperties">The sheet&apos;s Index (1-based), Name, Dimension (its used range) and TabColor (A, R, G, B). A sheet without a tab colour has A = 0.</param>
 		void MssWorksheet_GetProperties(object ssWorksheet, out RCWorksheetRecord ssProperties);
 
 		/// <summary>
-		/// Add a worksheet to an existing workbook, optionally at the index specified. Specifying only a name will create a blank sheet. Specifying  a name with binary data, will add the sheet from the existing binary data, and then rename to the newly provided name
+		/// Adds a worksheet to the workbook: an empty one when Worksheet is empty, or a copy of Worksheet, which can come from another workbook. When IndexWhereToAdd is above 0 the new sheet is moved there.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook that you want to add the sheet to</param>
-		/// <param name="ssWorksheetName">The name of the worksheet you want to add. If binary data is nullbinary(), an empty sheet will be added</param>
-		/// <param name="ssWorksheet">The worksheet object that you want to add. Set to nullbinary() if adding a new sheet by name</param>
-		/// <param name="ssIndexWhereToAdd">The index where to add the new sheet. Default will be highest sheet index plus 1</param>
+		/// <param name="ssWorkbook">The workbook to add the worksheet to.</param>
+		/// <param name="ssWorksheetName">Name of the new sheet: at most 31 characters, without : \ / ? * [ ]. When empty, an empty sheet is named Sheet1 and a copy is named Copy_ followed by the source sheet&apos;s name.</param>
+		/// <param name="ssWorksheet">The worksheet to copy. Leave it empty to add an empty sheet.</param>
+		/// <param name="ssIndexWhereToAdd">1-based position for the new sheet. 0 or less, or a value past the last position, leaves it at the end.</param>
 		void MssWorkBook_AddSheet(object ssWorkbook, string ssWorksheetName, object ssWorksheet, int ssIndexWhereToAdd);
 
 		/// <summary>
-		/// Delete a worksheet in a workbook by specifying either the index, or the name of the worksheet.
+		/// Deletes a worksheet, found by its 1-based IndexToDelete or by NameToDelete. When IndexToDelete is above 0 it is used and the name is ignored. Throws if both are empty or the index does not exist.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook from which you want to delete the worksheet</param>
-		/// <param name="ssIndexToDelete">The index of the worksheet to delete. Set to 0 if using the worksheet name to delete</param>
-		/// <param name="ssNameToDelete">The name of the worksheet to delete. Set to empty string &quot;&quot; if using the index to delete.</param>
+		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
+		/// <param name="ssIndexToDelete">1-based position of the worksheet. 0 deletes by NameToDelete instead. A negative number, or one above the number of worksheets, throws.</param>
+		/// <param name="ssNameToDelete">Name of the worksheet to delete. Only used when IndexToDelete is 0.</param>
 		void MssWorksheet_Delete(object ssWorkbook, int ssIndexToDelete, string ssNameToDelete);
 
 		/// <summary>
-		/// Create a chart
+		/// Adds a chart at the 1-based RowPos and ColPos, Width by Height pixels, with one series per record of DataSeries_List. Throws for an unknown or unsupported ChartType, or a chart that would end beyond the sheet.
 		/// </summary>
-		/// <param name="ssWorksheet"></param>
-		/// <param name="ssChartType">Receives the chart type in text, possible types:
-		/// Area3D
-		/// AreaStacked3D
-		/// AreaStacked1003D
-		/// BarClustered3D
-		/// BarStacked3D
-		/// BarStacked1003D
-		/// Column3D (not supported)
-		/// ColumnClustered3D
-		/// ColumnStacked3D
-		/// ColumnStacked1003D
-		/// Line3D
-		/// Pie3D
-		/// PieExploded3D
-		/// Area
-		/// AreaStacked
-		/// AreaStacked100
-		/// BarClustered
-		/// BarOfPie
-		/// BarStacked
-		/// BarStacked100
-		/// Bubble
-		/// Bubble3DEffect
-		/// ColumnClustered
-		/// ColumnStacked
-		/// ColumnStacked100
-		/// ConeBarClustered
-		/// ConeBarStacked
-		/// ConeBarStacked100
-		/// ConeCol
-		/// ConeColClustered
-		/// ConeColStacked
-		/// ConeColStacked100
-		/// CylinderBarClustered
-		/// CylinderBarStacked
-		/// CylinderBarStacked100
-		/// CylinderCol
-		/// CylinderColClustered
-		/// CylinderColStacked
-		/// CylinderColStacked100
-		/// Doughnut
-		/// DoughnutExploded
-		/// Line
-		/// LineMarkers
-		/// LineMarkersStacked
-		/// LineMarkersStacked100
-		/// LineStacked
-		/// LineStacked100
-		/// Pie
-		/// PieExploded
-		/// PieOfPie
-		/// PyramidBarClustered
-		/// PyramidBarStacked
-		/// PyramidBarStacked100
-		/// PyramidCol
-		/// PyramidColClustered
-		/// PyramidColStacked
-		/// PyramidColStacked100
-		/// Radar
-		/// RadarFilled
-		/// RadarMarkers
-		/// StockHLC (not supported)
-		/// StockOHLC (not supported)
-		/// StockVHLC (not supported)
-		/// StockVOHLC (not supported)
-		/// Surface
-		/// SurfaceTopView
-		/// SurfaceTopViewWireframe
-		/// SurfaceWireframe
-		/// XYScatter
-		/// XYScatterLines
-		/// XYScatterLinesNoMarkers
-		/// XYScatterSmooth
-		/// XYScatterSmoothNoMarkers=73</param>
-		/// <param name="ssChartName"></param>
-		/// <param name="ssDataSeries_List">List Of DataSeries</param>
-		/// <param name="ssHeight">Expressed in pixels</param>
-		/// <param name="ssWidth">Expressed in pixels</param>
-		/// <param name="ssRowPos">Row of the chart&apos;s upper-left corner, starting at 1</param>
-		/// <param name="ssColPos">Column of the chart&apos;s upper-left corner, starting at 1</param>
+		/// <param name="ssWorksheet">The worksheet that receives the chart.</param>
+		/// <param name="ssChartType">Chart type name, case-sensitive, such as ColumnClustered, BarClustered, Line, Pie, Doughnut or XYScatter. Column3D, the Stock types and unknown names throw.</param>
+		/// <param name="ssChartName">Name of the chart in the worksheet.</param>
+		/// <param name="ssDataSeries_List">One record per series: ValueRange (the values), LabelRange (the labels) and Name (the series title), with 1-based rows and columns.</param>
+		/// <param name="ssHeight">Height of the chart in pixels, 1 or more.</param>
+		/// <param name="ssWidth">Width of the chart in pixels, 1 or more.</param>
+		/// <param name="ssRowPos">1-based row of the chart&apos;s top-left corner.</param>
+		/// <param name="ssColPos">1-based column of the chart&apos;s top-left corner (A = 1).</param>
 		void MssChart_Create(object ssWorksheet, string ssChartType, string ssChartName, RLDataSeriesRecordList ssDataSeries_List, int ssHeight, int ssWidth, int ssRowPos, int ssColPos);
 
 		/// <summary>
-		/// Inserts a new row into the spreadsheet.  Existing rows below the position are shifted down.  All formula are updated to take account of the new row.
+		/// Inserts NrRows empty rows at InsertAt and moves the rows from InsertAt down. Formulas that refer to the moved cells are updated. Can copy the style of another row to the new rows.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to insert the row(s) into</param>
-		/// <param name="ssInsertAt">The position of the new row
-		/// </param>
-		/// <param name="ssNrRows">Number of rows to insert</param>
-		/// <param name="ssCopyStyleFromRow">Copy Styles from this row. Applied to all inserted rows. 0 will not copy any styles</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssInsertAt">1-based row number of the first new row. The row there and all rows below move down.</param>
+		/// <param name="ssNrRows">Number of rows to insert.</param>
+		/// <param name="ssCopyStyleFromRow">1-based row whose style is copied to the new rows. 0 copies no style.</param>
 		void MssRow_Insert(object ssWorksheet, int ssInsertAt, int ssNrRows, int ssCopyStyleFromRow);
 
 		/// <summary>
-		/// Change the index of a worksheet in the document
+		/// Moves a worksheet from one 1-based position to another. A NewIndex at or past the last position moves it to the end. Throws if either index is below 1 or CurrentIndex does not exist.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook in which the change is to be made.</param>
-		/// <param name="ssCurrentIndex">The current index(position) of the sheet in question</param>
-		/// <param name="ssNewIndex">The new index for the sheet</param>
+		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
+		/// <param name="ssCurrentIndex">1-based position of the sheet to move. Throws if it is below 1 or above the number of sheets.</param>
+		/// <param name="ssNewIndex">1-based position the sheet moves to. Must be 1 or more; a value at or above the number of sheets puts it last.</param>
 		void MssWorkbook_ChangeSheetIndex(object ssWorkbook, int ssCurrentIndex, int ssNewIndex);
 
 		/// <summary>
-		/// Apply a specified cell format to the range specified for the given worksheet
+		/// Applies CellFormat to the cells of Range, the same way as Cell_FormatRange: empty fields leave the cells unchanged, while True/False flags such as Bold are always written.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet object where formatting is to be applied</param>
-		/// <param name="ssCellFormat">CellFormat to apply</param>
-		/// <param name="ssRange">Range that CellFormat is to be applied to</param>
+		/// <param name="ssWorksheet">The worksheet to format.</param>
+		/// <param name="ssCellFormat">Formatting to apply. Empty colours, font name and number format, a zero font size and a negative alignment are skipped. An invalid colour gives white; an invalid alignment or border style throws.</param>
+		/// <param name="ssRange">Cells to format, from StartRow, StartCol to EndRow, EndCol, all 1-based (1, 1 is A1).</param>
 		void MssCellFormat_ApplyToRange(object ssWorksheet, RCCellFormatRecord ssCellFormat, RCRangeRecord ssRange);
 
 		/// <summary>
-		/// Find all cells that contain the specified value in the given worksheet
+		/// Returns every cell whose value equals ValueToFind, compared as the text Cell_Read gives with ReadText False, case-sensitive. Throws if ValueToFind is empty.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet in which to search</param>
-		/// <param name="ssValueToFind">The value to search for</param>
-		/// <param name="ssListOfCells">List of cells (ranges) where the value has been found</param>
+		/// <param name="ssWorksheet">The worksheet to search.</param>
+		/// <param name="ssValueToFind">The value to match exactly. Numbers are compared with a full stop as decimal separator.</param>
+		/// <param name="ssListOfCells">One record per matching cell, with only StartRow and StartCol (1-based) set. Empty when nothing matches.</param>
 		void MssCells_FindByValue(object ssWorksheet, string ssValueToFind, out RLRangeRecordList ssListOfCells);
 
 		/// <summary>
-		/// Finds the first cell in Range whose value equals Value, compared as the text Cell_Read returns with ReadText False.
+		/// Searches Range for Value and returns the position of the first matching cell, compared as the text Cell_Read gives with ReadText False, case-sensitive. When nothing matches, Found is False and the positions are 0.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to search</param>
-		/// <param name="ssRange">The range to search (eg A1:D20)</param>
-		/// <param name="ssValue">The value to find, as the text Cell_Read returns with ReadText False (numbers use a dot as the decimal separator)</param>
+		/// <param name="ssWorksheet">The worksheet to search.</param>
+		/// <param name="ssRange">The range to search, such as A1:D20.</param>
+		/// <param name="ssValue">The value to find. Numbers are compared with a full stop as decimal separator.</param>
 		/// <param name="ssParameter1">Not used.</param>
-		/// <param name="ssFound">True if a cell with the value was found</param>
-		/// <param name="ssRowIndex">Row of the first matching cell, or 0</param>
-		/// <param name="ssColumnIndex">Column of the first matching cell, or 0</param>
+		/// <param name="ssFound">True when a matching cell was found.</param>
+		/// <param name="ssRowIndex">1-based row of the first matching cell, or 0 when nothing was found.</param>
+		/// <param name="ssColumnIndex">1-based column of the first matching cell, or 0 when nothing was found.</param>
 		void MssContainInRange(object ssWorksheet, string ssRange, string ssValue, string ssParameter1, out bool ssFound, out int ssRowIndex, out int ssColumnIndex);
 
 		/// <summary>
-		/// Calculate all formulae for the entire workbook provided.
+		/// Calculates the formulas on every worksheet of the workbook, so their results can be read.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook to work with</param>
+		/// <param name="ssWorkbook">The workbook to calculate.</param>
 		void MssWorkbook_Calculate(object ssWorkbook);
 
 		/// <summary>
-		/// Calculate all formulae on the provided worksheet.
+		/// Recalculates the formulas on the worksheet. Use Workbook_Calculate to recalculate every worksheet.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
+		/// <param name="ssWorksheet">The worksheet to calculate.</param>
 		void MssWorksheet_Calculate(object ssWorksheet);
 
 		/// <summary>
-		/// Hides / Shows Row passed by index
+		/// Hides or shows one row. The values in a hidden row are kept.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet to work with</param>
-		/// <param name="ssRowIndex">Index of the Row to show/hide</param>
-		/// <param name="ssHidden">A Boolean value, set to True to hide the row and to False to show the row</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRowIndex">1-based row number.</param>
+		/// <param name="ssHidden">True hides the row, False shows it.</param>
 		void MssRow_Hide_Show(object ssWorksheet, int ssRowIndex, bool ssHidden);
 
 		/// <summary>
-		/// Hide / Show a worksheet
+		/// Sets whether a worksheet is visible, hidden or very hidden. Throws if Hidden is not 0, 1 or 2, or if hiding the sheet would leave the workbook with no visible worksheet.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssHidden">Visible = 0 - The worksheet is visible
-		/// Hidden = 1 - The worksheet is hidden but can be shown by the user via the user interface
-		/// VeryHidden = 2 - The worksheet is hidden and cannot be shown by the user via the user interface</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssHidden">0 = visible, 1 = hidden (the user can show it again in Excel), 2 = very hidden (it can&apos;t be shown from Excel). Any other value throws.</param>
 		void MssWorksheet_Hide_Show(object ssWorksheet, int ssHidden);
 
 		/// <summary>
-		/// Add a rule for conditionally formatting a range of cells.
+		/// Adds a conditional formatting rule to the worksheet, keeping the existing ones. It applies to Address.Address, or to the cell at Address.Row and Address.Column when that is empty. RuleType NotContains is not supported (use NotContainsText); an unknown RuleType throws.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssConditionalFormatRecord">The conditional formatting to apply to the Address Range</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssConditionalFormatRecord">The rule. RuleType picks the kind; Formula holds the value or text, and Formula2 the upper bound for Between and NotBetween. Colour scale, icon set and data bar fields apply only to those rule types.</param>
 		void MssConditionalFormatting_AddRule(object ssWorksheet, RCConditionalFormatItemRecord ssConditionalFormatRecord);
 
 		/// <summary>
-		/// Get a list of all the conditional formatting rules in a worksheet.
+		/// Returns the worksheet&apos;s conditional formatting rules, in the order the sheet holds them; empty when there are none. A rule&apos;s 1-based position in the list is the index ConditionalFormatting_DeleteRule takes.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssListOfRule">List of conditional formatting rules</param>
+		/// <param name="ssWorksheet">The worksheet to read.</param>
+		/// <param name="ssListOfRule">The rules found. Style is filled only for rules that have one (not colour scales, icon sets or data bars). Colour scale colours that are not RGB are empty.</param>
 		void MssConditionalFormatting_GetAllRules(object ssWorksheet, out RLConditionalFormatItemRecordList ssListOfRule);
 
 		/// <summary>
-		/// Merge cells in the range provided
+		/// Merges the cells of RangeToMerge into one. Throws, and changes nothing, when the range overlaps cells that are already merged.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssRangeToMerge">The range of the cells to merge</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRangeToMerge">Cells to merge, from StartRow, StartCol to EndRow, EndCol, all 1-based (1, 1 is A1).</param>
 		void MssCell_Merge(object ssWorksheet, RCRangeRecord ssRangeToMerge);
 
 		/// <summary>
-		/// Un-Merge cells in the range provided
+		/// Unmerges the cells of RangeToUnmerge. A range that isn&apos;t merged is left as it is, without an error.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssRangeToUnmerge">The range of cell to un-merge</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRangeToUnmerge">Cells to unmerge, from StartRow, StartCol to EndRow, EndCol, all 1-based (1, 1 is A1).</param>
 		void MssCell_UnMerge(object ssWorksheet, RCRangeRecord ssRangeToUnmerge);
 
 		/// <summary>
-		/// Delete row(s) from a worksheet
+		/// Deletes NumberOfRows rows from StartRowNumber and moves the rows below up. Comments in the deleted rows are deleted too.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssStartRowNumber">Row number where to start deleting rows.</param>
-		/// <param name="ssNumberOfRows">The number of rows to delete. Default = 1.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssStartRowNumber">1-based number of the first row to delete.</param>
+		/// <param name="ssNumberOfRows">Number of rows to delete.</param>
 		void MssRow_Delete(object ssWorksheet, int ssStartRowNumber, int ssNumberOfRows);
 
 		/// <summary>
-		/// Delete column(s) from a worksheet
+		/// Deletes NumberOfColumns columns from StartColumnNumber and moves the columns to the right of them left. Comments in the deleted columns are deleted too.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssStartColumnNumber">Column number where to start deleting columns.</param>
-		/// <param name="ssNumberOfColumns">The number of rows to delete. Default = 1.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssStartColumnNumber">1-based number of the first column to delete (A = 1).</param>
+		/// <param name="ssNumberOfColumns">Number of columns to delete.</param>
 		void MssColumn_Delete(object ssWorksheet, int ssStartColumnNumber, int ssNumberOfColumns);
 
 		/// <summary>
-		/// Delete comment(s) in a specified range
+		/// Deletes the comments of the cells inside Range. A Range left at all zeros deletes nothing.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRange">Range to delete comments from.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRange">The cells, from StartRow, StartCol to EndRow, EndCol, all 1-based and included. All zeros, or a start after the end, deletes nothing.</param>
 		void MssComment_Delete(object ssWorksheet, RCRangeRecord ssRange);
 
 		/// <summary>
-		/// Add a comment to a cell
+		/// Adds a comment (note) with Text and Author to the cell at a 1-based RowNumber and ColumnNumber.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRowNumber">The row number of the cell to add the comment to.</param>
-		/// <param name="ssColumnNumber">The column number of the cell to add the comment to.</param>
-		/// <param name="ssText">The comment.</param>
-		/// <param name="ssAuthor">The author of the comment.</param>
-		/// <param name="ssAutofit">True to autofit the comment window to the comment text</param>
+		/// <param name="ssWorksheet">The worksheet that holds the cell.</param>
+		/// <param name="ssRowNumber">1-based row of the cell.</param>
+		/// <param name="ssColumnNumber">1-based column of the cell (A = 1).</param>
+		/// <param name="ssText">The text of the comment.</param>
+		/// <param name="ssAuthor">The author shown with the comment.</param>
+		/// <param name="ssAutofit">True sizes the comment box to its text. False keeps the default size.</param>
 		void MssComment_Add(object ssWorksheet, int ssRowNumber, int ssColumnNumber, string ssText, string ssAuthor, bool ssAutofit);
 
 		/// <summary>
-		/// Inserts a new column into the spreadsheet.  Existing columns to the right of the insert index will be shifted right.  All formula are updated to take account of the new column.
+		/// Inserts NumberOfColumns empty columns at InsertAt and moves the columns from InsertAt to the right. Formulas that refer to the moved cells are updated. Can copy the style of another column to the new columns.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssInsertAt">Column number where to insert new column.</param>
-		/// <param name="ssNumberOfColumns">The number of columns to insert.</param>
-		/// <param name="ssCopyStylesFrom">Copy Styles from this column. Applied to all inserted columns. 0 (default) will not copy any styles</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssInsertAt">1-based column number of the first new column (A = 1). The column there and all columns to its right move right.</param>
+		/// <param name="ssNumberOfColumns">Number of columns to insert.</param>
+		/// <param name="ssCopyStylesFrom">1-based column whose style is copied to the new columns. 0 copies no style.</param>
 		void MssColumn_Insert(object ssWorksheet, int ssInsertAt, int ssNumberOfColumns, int ssCopyStylesFrom);
 
 		/// <summary>
-		/// Delete a specified Conditional Formatting rule on a worksheet
+		/// Deletes one conditional formatting rule, by its 1-based position in the list ConditionalFormatting_GetAllRules returns. An index below 1 or past the last rule throws and deletes nothing.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRuleToDeleteIndex">The index of the rule to be deleted.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRuleToDeleteIndex">1-based position of the rule in ConditionalFormatting_GetAllRules. The rules after it move up by one.</param>
 		void MssConditionalFormatting_DeleteRule(object ssWorksheet, int ssRuleToDeleteIndex);
 
 		/// <summary>
-		/// Delete ALL Conditional Formatting rules for a worksheet
+		/// Deletes every conditional formatting rule on the worksheet.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
 		void MssConditionalFormatting_DeleteAllRules(object ssWorksheet);
 
 		/// <summary>
-		/// Insert an image into a Worksheet
+		/// Inserts an image at a cell, given by CellName or by RowNumber and ColumnNumber, stretched to ImageWidth by ImageHeight pixels. The format is detected from the content (PNG, JPEG, GIF or BMP, up to 40 megapixels). Throws if the image would end beyond the sheet.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssImageFile">Binary data of the image to be inserted</param>
-		/// <param name="ssImageType">File type. BMP, PNG, JPG</param>
-		/// <param name="ssImageName">Name reference for the image in the Worksheet</param>
-		/// <param name="ssRowNumber">Row index where to insert image. Ignored if CellName is specified</param>
-		/// <param name="ssColumnNumber">Column index where to insert image. Ignored if CellName is specified</param>
-		/// <param name="ssCellName">Cell Name where to insert image</param>
-		/// <param name="ssImageWidth">The width of the image in pixels</param>
-		/// <param name="ssImageHeight">The height of the image in pixels</param>
-		/// <param name="ssMarginTop"> Offset in pixels </param>
-		/// <param name="ssMarginLeft"> Offset in pixels</param>
+		/// <param name="ssWorksheet">The worksheet that receives the image.</param>
+		/// <param name="ssImageFile">The image: PNG, JPEG, GIF or BMP, up to 40 megapixels. Empty or other content throws.</param>
+		/// <param name="ssImageType">Not used: the format is detected from ImageFile.</param>
+		/// <param name="ssImageName">Name of the picture in the worksheet.</param>
+		/// <param name="ssRowNumber">1-based row of the cell for the image&apos;s top-left corner. Used with ColumnNumber when CellName is empty.</param>
+		/// <param name="ssColumnNumber">1-based column of the cell for the image&apos;s top-left corner. Used with RowNumber when CellName is empty.</param>
+		/// <param name="ssCellName">Cell for the image&apos;s top-left corner, such as B3. When set, RowNumber and ColumnNumber are ignored.</param>
+		/// <param name="ssImageWidth">Width of the image in pixels, 1 or more. The image is stretched to it.</param>
+		/// <param name="ssImageHeight">Height of the image in pixels, 1 or more. The image is stretched to it.</param>
+		/// <param name="ssMarginTop">Distance in pixels from the top of the cell to the image, 0 or more.</param>
+		/// <param name="ssMarginLeft">Distance in pixels from the left of the cell to the image, 0 or more.</param>
 		void MssImage_Insert(object ssWorksheet, byte[] ssImageFile, string ssImageType, string ssImageName, int ssRowNumber, int ssColumnNumber, string ssCellName, int ssImageWidth, int ssImageHeight, int ssMarginTop, int ssMarginLeft);
 
 		/// <summary>
-		/// Apply the column autofit action to the specified range of cells specified in the given worksheet
+		/// Resizes every column of the worksheet to fit its contents. An empty worksheet is left as it is.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
 		void MssWorksheet_AutofitColumns(object ssWorksheet);
 
 		/// <summary>
-		/// Add the automatic filter option of Excel to the specified range of cells.
+		/// Turns on Excel&apos;s filter drop-downs for RangeToFilter, or for the used range when all its fields are 0. With all fields 0 on an empty worksheet, nothing is done.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRangeToFilter">The range where to add the filter. If not supplied, the dimension of the worksheet will be used.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRangeToFilter">The range to filter, with 1-based start and end rows and columns, its first row holding the headers. All four 0 uses the used range.</param>
 		void MssWorksheet_AddAutoFilter(object ssWorksheet, RCRangeRecord ssRangeToFilter);
 
 		/// <summary>
-		/// Set protection on the workbook level
+		/// Sets the workbook&apos;s protection to exactly the locks given, replacing earlier ones. With all three locks False the protection is removed, password included. It does not encrypt the file.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook to work with</param>
-		/// <param name="ssPassword">The password to set for the workbook. This does not encrypt the workbook.</param>
-		/// <param name="ssLockStructure">Locks the structure,which prevents users from adding or deleting worksheets or from displaying hidden worksheets.</param>
-		/// <param name="ssLockWindows">Locks the position of the workbook window.</param>
-		/// <param name="ssLockRevision">Lock the workbook for revision</param>
+		/// <param name="ssWorkbook">The workbook to protect.</param>
+		/// <param name="ssPassword">Password needed to remove the protection in Excel. Empty keeps the password already set, if any. To encrypt the file, use Workbook_SaveWithPassword.</param>
+		/// <param name="ssLockStructure">True stops users adding, deleting or unhiding worksheets.</param>
+		/// <param name="ssLockWindows">True locks the size and position of the workbook window.</param>
+		/// <param name="ssLockRevision">True turns on the revision lock.</param>
 		void MssWorkbook_Protect(object ssWorkbook, string ssPassword, bool ssLockStructure, bool ssLockWindows, bool ssLockRevision);
 
 		/// <summary>
-		/// Calculates the formula of a cell, defined by its index.
+		/// Calculates the formula of the cell at a 1-based Row and Column and stores the result, so Cell_ReadByIndex returns it and it is saved with the workbook.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">Row Number</param>
-		/// <param name="ssColumn">Column Number</param>
+		/// <param name="ssWorksheet">The worksheet that holds the formula.</param>
+		/// <param name="ssRow">1-based row number of the formula cell.</param>
+		/// <param name="ssColumn">1-based column number of the formula cell (A = 1).</param>
 		void MssCell_CalculateByIndex(object ssWorksheet, int ssRow, int ssColumn);
 
 		/// <summary>
-		/// Calculates the formula of a cell, defined by its name.
+		/// Calculates the formula of the cell with the given address, such as A4, and stores the result, so Cell_ReadByName returns it and it is saved with the workbook.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssCellName">Cell-name (eg A4)</param>
+		/// <param name="ssWorksheet">The worksheet that holds the formula.</param>
+		/// <param name="ssCellName">Address of one cell, such as A4.</param>
 		void MssCell_CalculateByName(object ssWorksheet, string ssCellName);
 
 		/// <summary>
-		/// Apply format to a range of cells.
+		/// Applies CellFormat to every cell from RowStart, ColumnStart to RowEnd, ColumnEnd. Empty text fields, a zero font size and negative alignments leave the cells unchanged; True/False flags such as Bold are always written, so False removes bold.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet to write to</param>
-		/// <param name="ssRowStart">Start row (integer)</param>
-		/// <param name="ssColumnStart">Start column (integer)</param>
-		/// <param name="ssRowEnd">End row (integer)</param>
-		/// <param name="ssColumnEnd">End column (integer)</param>
-		/// <param name="ssCellFormat">CellFormat for the target cells</param>
+		/// <param name="ssWorksheet">The worksheet to format.</param>
+		/// <param name="ssRowStart">1-based first row of the range.</param>
+		/// <param name="ssColumnStart">1-based first column of the range (A = 1).</param>
+		/// <param name="ssRowEnd">1-based last row of the range.</param>
+		/// <param name="ssColumnEnd">1-based last column of the range.</param>
+		/// <param name="ssCellFormat">Formatting to apply. Empty colours, font name and number format, a zero font size and a negative alignment are skipped. An invalid colour gives white; an invalid alignment or border style throws.</param>
 		void MssCell_FormatRange(object ssWorksheet, int ssRowStart, int ssColumnStart, int ssRowEnd, int ssColumnEnd, RCCellFormatRecord ssCellFormat);
 
 		/// <summary>
-		/// Reads the value of a cell, defined by its index.
+		/// Returns the value of the cell at a 1-based Row and Column as text; an empty cell gives an empty text. Throws if Row or Column is outside the sheet.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">row number</param>
-		/// <param name="ssColumn">column number</param>
-		/// <param name="ssReadText">If true always reads the cell value as text</param>
-		/// <param name="ssCellValue">text-value</param>
+		/// <param name="ssWorksheet">The worksheet to read from.</param>
+		/// <param name="ssRow">1-based row number, from 1 to 1048576.</param>
+		/// <param name="ssColumn">1-based column number, from 1 to 16384 (A = 1).</param>
+		/// <param name="ssReadText">True returns the cell as Excel shows it, with its number format (TRUE or FALSE for a boolean). False returns the stored value, with a full stop as decimal separator on any server.</param>
+		/// <param name="ssCellValue">The cell value as text. Empty when the cell is empty.</param>
 		void MssCell_ReadByIndex(object ssWorksheet, int ssRow, int ssColumn, bool ssReadText, out string ssCellValue);
 
 		/// <summary>
-		/// Reads the value of a cell, defined by its name.
+		/// Returns the value of one cell, such as A4, as text; an empty cell gives an empty text. Throws for an invalid address, a range, a cell outside the sheet, or a sheet prefix that names another worksheet.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssCellName">Cell-name (eg A4)</param>
-		/// <param name="ssReadText">If true always reads the cell value as text</param>
-		/// <param name="ssCellValue">text-value</param>
+		/// <param name="ssWorksheet">The worksheet to read from.</param>
+		/// <param name="ssCellName">Address of one cell, such as A4. A prefix like Sheet1!A4 is accepted only when it names this worksheet.</param>
+		/// <param name="ssReadText">True returns the cell as Excel shows it, with its number format (TRUE or FALSE for a boolean). False returns the stored value, with a full stop as decimal separator on any server.</param>
+		/// <param name="ssCellValue">The cell value as text. Empty when the cell is empty.</param>
 		void MssCell_ReadByName(object ssWorksheet, string ssCellName, bool ssReadText, out string ssCellValue);
 
 		/// <summary>
-		/// Write a formula to a cell, defined by its index.
+		/// Sets the formula of the cell at a 1-based Row and Column; a leading = is optional. The result isn&apos;t calculated here: use Cell_CalculateByIndex to read it, or Excel calculates it when the file is opened.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">rownumber</param>
-		/// <param name="ssColumn">columnnumber</param>
-		/// <param name="ssFormula">Formula</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssRow">1-based row number.</param>
+		/// <param name="ssColumn">1-based column number (A = 1).</param>
+		/// <param name="ssFormula">Formula in Excel&apos;s English syntax, such as SUM(A1:A2). A leading = is removed.</param>
 		void MssCell_SetFormulaByIndex(object ssWorksheet, int ssRow, int ssColumn, string ssFormula);
 
 		/// <summary>
-		/// Write a formula to a cell, defined by its name.
+		/// Sets the formula of the cell with the given address, such as A4; a leading = is optional. The result isn&apos;t calculated here: use Cell_CalculateByName to read it, or Excel calculates it when the file is opened.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssCellName">Cell-name (eg A4)</param>
-		/// <param name="ssFormula">Formula</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssCellName">Address of one cell, such as A4.</param>
+		/// <param name="ssFormula">Formula in Excel&apos;s English syntax, such as SUM(A1:A2). A leading = is removed.</param>
 		void MssCell_SetFormulaByName(object ssWorksheet, string ssCellName, string ssFormula);
 
 		/// <summary>
-		/// Adds a copy of a worksheet
+		/// Adds a copy of WorksheetToCopy, which can come from another workbook, after the last sheet and returns it. Conditional formatting and hyperlinks are copied too. Throws for an invalid WorksheetName.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook in which the worksheet is to be copied
-		/// </param>
-		/// <param name="ssWorksheetName">The name of the spreadsheet to create</param>
-		/// <param name="ssWorksheetToCopy">The worksheet to be copied</param>
-		/// <param name="ssWorksheet">The copied worksheet</param>
+		/// <param name="ssWorkbook">The workbook that receives the copy.</param>
+		/// <param name="ssWorksheetName">Name of the copy: at most 31 characters, without : \ / ? * [ ], and not starting or ending with an apostrophe.</param>
+		/// <param name="ssWorksheetToCopy">The worksheet to copy. It is not changed and can come from this workbook or another one.</param>
+		/// <param name="ssWorksheet">The new worksheet.</param>
 		void MssWorkbook_AddCopyWorksheet(object ssWorkbook, string ssWorksheetName, object ssWorksheetToCopy, out object ssWorksheet);
 
 		/// <summary>
-		/// Get all images in a worksheet
+		/// Returns the pictures in the worksheet (not charts or shapes), each with its name, content and the cell of its top-left corner. Unlike the rest of the extension, Row and Column here count from 0.
 		/// </summary>
-		/// <param name="ssWorksheet"></param>
-		/// <param name="ssImages"></param>
+		/// <param name="ssWorksheet">The worksheet to read.</param>
+		/// <param name="ssImages">One record per picture: Name, Content, and the Row and Column of its top-left corner, counted from 0 (A1 is 0, 0). Empty when there are none.</param>
 		void MssWorksheet_GetImages(object ssWorksheet, out RLImageRecordList ssImages);
 
 		/// <summary>
-		/// Select a worksheet by its index
+		/// Returns the worksheet at the given 1-based position.
 		/// </summary>
-		/// <param name="ssWorkbook">The worksheet to work with</param>
-		/// <param name="ssWorksheetNumber">The index of the spreadsheet to select, starting at 1</param>
-		/// <param name="ssWorksheet">The selected worksheet</param>
+		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
+		/// <param name="ssWorksheetNumber">1-based position of the worksheet; 1 is the first sheet.</param>
+		/// <param name="ssWorksheet">The worksheet at that position.</param>
 		void MssWorksheet_SelectByIndex(object ssWorkbook, int ssWorksheetNumber, out object ssWorksheet);
 
 		/// <summary>
-		/// Select a worksheet to work on by its name
+		/// Returns the worksheet with the given name.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook to work with</param>
-		/// <param name="ssWorksheetName">The name of the spreadsheet to select</param>
-		/// <param name="ssWorksheet">The selected worksheet</param>
+		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
+		/// <param name="ssWorksheetName">Name of the worksheet, as shown on its tab.</param>
+		/// <param name="ssWorksheet">The worksheet with that name.</param>
 		void MssWorksheet_SelectByName(object ssWorkbook, string ssWorksheetName, out object ssWorksheet);
 
 		/// <summary>
-		/// 
+		/// Deletes the worksheet with the given name. Use Worksheet_DeleteByIndex to delete by position.
 		/// </summary>
-		/// <param name="ssWorkbook"></param>
-		/// <param name="ssNameToDelete"></param>
+		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
+		/// <param name="ssNameToDelete">Name of the worksheet to delete.</param>
 		void MssWorksheet_DeleteByName(object ssWorkbook, string ssNameToDelete);
 
 		/// <summary>
-		/// 
+		/// Deletes the worksheet at the given 1-based position. Throws if IndexToDelete is below 1 or above the number of worksheets.
 		/// </summary>
-		/// <param name="ssWorkbook"></param>
-		/// <param name="ssIndexToDelete"></param>
+		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
+		/// <param name="ssIndexToDelete">1-based position of the worksheet to delete. 0, a negative number or a number above the number of worksheets throws.</param>
 		void MssWorksheet_DeleteByIndex(object ssWorkbook, int ssIndexToDelete);
 
 		/// <summary>
-		/// 
+		/// Adds a chart. The same as Chart_Create.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet you want to work with.</param>
-		/// <param name="ssChartType">Receives the chart type in text, possible types:
-		/// Area3D
-		/// AreaStacked3D
-		/// AreaStacked1003D
-		/// BarClustered3D
-		/// BarStacked3D
-		/// BarStacked1003D
-		/// Column3D (not supported)
-		/// ColumnClustered3D
-		/// ColumnStacked3D
-		/// ColumnStacked1003D
-		/// Line3D
-		/// Pie3D
-		/// PieExploded3D
-		/// Area
-		/// AreaStacked
-		/// AreaStacked100
-		/// BarClustered
-		/// BarOfPie
-		/// BarStacked
-		/// BarStacked100
-		/// Bubble
-		/// Bubble3DEffect
-		/// ColumnClustered
-		/// ColumnStacked
-		/// ColumnStacked100
-		/// ConeBarClustered
-		/// ConeBarStacked
-		/// ConeBarStacked100
-		/// ConeCol
-		/// ConeColClustered
-		/// ConeColStacked
-		/// ConeColStacked100
-		/// CylinderBarClustered
-		/// CylinderBarStacked
-		/// CylinderBarStacked100
-		/// CylinderCol
-		/// CylinderColClustered
-		/// CylinderColStacked
-		/// CylinderColStacked100
-		/// Doughnut
-		/// DoughnutExploded
-		/// Line
-		/// LineMarkers
-		/// LineMarkersStacked
-		/// LineMarkersStacked100
-		/// LineStacked
-		/// LineStacked100
-		/// Pie
-		/// PieExploded
-		/// PieOfPie
-		/// PyramidBarClustered
-		/// PyramidBarStacked
-		/// PyramidBarStacked100
-		/// PyramidCol
-		/// PyramidColClustered
-		/// PyramidColStacked
-		/// PyramidColStacked100
-		/// Radar
-		/// RadarFilled
-		/// RadarMarkers
-		/// StockHLC (not supported)
-		/// StockOHLC (not supported)
-		/// StockVHLC (not supported)
-		/// StockVOHLC (not supported)
-		/// Surface
-		/// SurfaceTopView
-		/// SurfaceTopViewWireframe
-		/// SurfaceWireframe
-		/// XYScatter
-		/// XYScatterLines
-		/// XYScatterLinesNoMarkers
-		/// XYScatterSmooth
-		/// XYScatterSmoothNoMarkers=73</param>
-		/// <param name="ssChartName"></param>
-		/// <param name="ssDataSeries_List">List Of DataSeries</param>
-		/// <param name="ssHeight">Expressed in pixels</param>
-		/// <param name="ssWidth">Expressed in pixels</param>
-		/// <param name="ssRowPos">Row of the chart&apos;s upper-left corner, starting at 1</param>
-		/// <param name="ssColPos">Column of the chart&apos;s upper-left corner, starting at 1</param>
+		/// <param name="ssWorksheet">The worksheet that receives the chart.</param>
+		/// <param name="ssChartType">Chart type name, case-sensitive, such as ColumnClustered, BarClustered, Line, Pie, Doughnut or XYScatter. Column3D, the Stock types and unknown names throw.</param>
+		/// <param name="ssChartName">Name of the chart in the worksheet.</param>
+		/// <param name="ssDataSeries_List">One record per series: ValueRange (the values), LabelRange (the labels) and Name (the series title), with 1-based rows and columns.</param>
+		/// <param name="ssHeight">Height of the chart in pixels, 1 or more.</param>
+		/// <param name="ssWidth">Width of the chart in pixels, 1 or more.</param>
+		/// <param name="ssRowPos">1-based row of the chart&apos;s top-left corner.</param>
+		/// <param name="ssColPos">1-based column of the chart&apos;s top-left corner (A = 1).</param>
 		void MssWorksheet_Chart_Create(object ssWorksheet, string ssChartType, string ssChartName, RLDataSeriesRecordList ssDataSeries_List, int ssHeight, int ssWidth, int ssRowPos, int ssColPos);
 
 		/// <summary>
-		/// Create a defined &quot;Name&quot; (a word or string of characters in Excel that represents a cell, range of cells, formula, or constant value) in excel, starting in the RowStart / ColumnStart cell.
+		/// Writes DataSet from RowStart and ColumnStart, without headers and keeping the cells&apos; formatting, and defines a workbook name for the first column of the written rows. Does nothing if the name already exists.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet to write to</param>
-		/// <param name="ssName">&quot;Name&quot;</param>
-		/// <param name="ssDataSet">Values to assigned the name</param>
-		/// <param name="ssRowStart">Start row number</param>
-		/// <param name="ssColumnStart">Start column number</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssName">The name to define, for example for a drop-down list. If it already exists, nothing is written or defined.</param>
+		/// <param name="ssDataSet">A list of a record or structure; anything else throws. Each record becomes one row.</param>
+		/// <param name="ssRowStart">1-based row of the first cell written, where the name starts.</param>
+		/// <param name="ssColumnStart">1-based column of the first cell written (A = 1); the name covers this column.</param>
 		void MssWorksheet_AddName(object ssWorksheet, string ssName, object ssDataSet, int ssRowStart, int ssColumnStart);
 
 		/// <summary>
-		/// Opens an existing workbook for editing and keeps it in memory
+		/// Opens an .xlsx from binary data, with the same checks and limits as Workbook_Open. Throws for empty or damaged data, or a missing or wrong Password.
 		/// </summary>
-		/// <param name="ssBinaryData"></param>
-		/// <param name="ssPassword">Password for an encrypted/protected file. Leave empty for normal files.</param>
-		/// <param name="ssWorkbook"></param>
+		/// <param name="ssBinaryData">Content of the .xlsx file. Empty data throws.</param>
+		/// <param name="ssPassword">Password of an encrypted workbook, such as one from Workbook_SaveWithPassword. Leave empty for a normal file.</param>
+		/// <param name="ssWorkbook">The opened workbook. Release it with Workbook_Close when done.</param>
 		void MssWorkbook_Open_BinaryData(byte[] ssBinaryData, string ssPassword, out object ssWorkbook);
 
 		/// <summary>
-		/// Set the width of a column on a specific worksheet, in Excel character widths (the unit of Excel&apos;s Column Width).
+		/// Sets the width of one column, in Excel character widths.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssColumnNumber">The column number, starting at 1</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssColumnNumber">1-based column number, from 1 to 16384 (A = 1).</param>
 		/// <param name="ssDesiredWidth">The width in Excel character widths, as in Excel&apos;s Column Width (the default width is about 9.14). Not pixels.</param>
 		void MssColumn_SetWidth(object ssWorksheet, int ssColumnNumber, decimal ssDesiredWidth);
 
 		/// <summary>
-		/// Set the height of a row on a specific worksheet, in points (the unit of Excel&apos;s Row Height).
+		/// Sets the height of one row, in points.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssRowNumber">The number of the row to set the height for</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRowNumber">1-based row number.</param>
 		/// <param name="ssDesiredHeight">The height in points, as in Excel&apos;s Row Height (the default height is 15). Not pixels.</param>
 		void MssRow_SetHeight(object ssWorksheet, int ssRowNumber, decimal ssDesiredHeight);
 
 		/// <summary>
-		/// Write a converted value to a cell, defined by its index.
+		/// Writes one value to the cell at a 1-based Row and Column, converted by CellType. Replaces any formula and keeps the cell&apos;s formatting, except that CellType text formats the cell as text.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">Row Number</param>
-		/// <param name="ssColumn">Column Number</param>
-		/// <param name="ssCellValue">Text Value</param>
-		/// <param name="ssCellType">Type can be:
-		/// general (default if empty)
-		/// text,
-		/// datetime,
-		/// integer,
-		/// decimal,
-		/// boolean,
-		/// formula</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssRow">1-based row number, from 1 to 1048576.</param>
+		/// <param name="ssColumn">1-based column number, from 1 to 16384 (A = 1).</param>
+		/// <param name="ssCellValue">The value to write, as text; CellType says how it is converted. For a formula, a leading = is removed.</param>
+		/// <param name="ssCellType">text, integer, decimal, boolean, datetime or formula, in any case. Numbers and dates are read in invariant format (1.5, 2024-01-31). text also formats the cell as text. Empty or any other value writes the text as it is.</param>
 		void MssCell_WriteByIndex(object ssWorksheet, int ssRow, int ssColumn, string ssCellValue, string ssCellType);
 
 		/// <summary>
-		/// Write a converted value to a cell, defined by its index.
-		/// Accepts format for the target cell
+		/// Writes one value to the cell at a 1-based Row and Column, converted by CellType, and applies CellFormat. Replaces any formula. An invalid alignment or border style in CellFormat throws before anything changes.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">Row Number</param>
-		/// <param name="ssColumn">Column Number</param>
-		/// <param name="ssCellValue">Text Value</param>
-		/// <param name="ssCellType">Type can be:
-		/// general (default if empty)
-		/// text,
-		/// datetime,
-		/// integer,
-		/// decimal,
-		/// boolean,
-		/// formula</param>
-		/// <param name="ssCellFormat">CellFormat for the target cell</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssRow">1-based row number, from 1 to 1048576.</param>
+		/// <param name="ssColumn">1-based column number, from 1 to 16384 (A = 1).</param>
+		/// <param name="ssCellValue">The value to write, as text; CellType says how it is converted. For a formula, a leading = is removed.</param>
+		/// <param name="ssCellType">text, integer, decimal, boolean, datetime or formula, in any case. Numbers and dates are read in invariant format (1.5, 2024-01-31). text also formats the cell as text. Empty or any other value writes the text as it is.</param>
+		/// <param name="ssCellFormat">Formatting applied to the cell. Empty font, colour, fill and number format leave those unchanged, but flags such as Bold and Locked are always set from it.</param>
 		void MssCell_WriteByIndexWithFormat(object ssWorksheet, int ssRow, int ssColumn, string ssCellValue, string ssCellType, RCCellFormatRecord ssCellFormat);
 
 		/// <summary>
-		/// Write a converted value to a cell, defined by its name.
+		/// Writes one value to the cell with the given address, such as A4, converted by CellType. Replaces any formula and keeps the cell&apos;s formatting, except that CellType text formats the cell as text.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet in which the cell resides</param>
-		/// <param name="ssCellName">Cell-name (eg A4)</param>
-		/// <param name="ssCellValue">Value to write</param>
-		/// <param name="ssCellType">Type can be:
-		/// general (default if empty)
-		/// text,
-		/// datetime,
-		/// integer,
-		/// decimal,
-		/// boolean,
-		/// formula</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssCellName">Cell address such as A4. An address beyond XFD1048576 throws.</param>
+		/// <param name="ssCellValue">The value to write, as text; CellType says how it is converted. For a formula, a leading = is removed.</param>
+		/// <param name="ssCellType">text, integer, decimal, boolean, datetime or formula, in any case. Numbers and dates are read in invariant format (1.5, 2024-01-31). text also formats the cell as text. Empty or any other value writes the text as it is.</param>
 		void MssCell_WriteByName(object ssWorksheet, string ssCellName, string ssCellValue, string ssCellType);
 
 		/// <summary>
-		/// Write a converted value to a cell, defined by its name.
-		/// Accepts format for the target cell
+		/// Writes one value to the cell with the given address, such as A4, converted by CellType, and applies CellFormat. Replaces any formula. An invalid alignment or border style in CellFormat throws before anything changes.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet in which the cell resides</param>
-		/// <param name="ssCellName">Cell-name (eg A4)</param>
-		/// <param name="ssCellValue">Value to write</param>
-		/// <param name="ssCellType">Type can by text (default), datetime, integer, decimal, boolean</param>
-		/// <param name="ssCellFormat">CellFormat for the target cell</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssCellName">Cell address such as A4. An address beyond XFD1048576 throws.</param>
+		/// <param name="ssCellValue">The value to write, as text; CellType says how it is converted. For a formula, a leading = is removed.</param>
+		/// <param name="ssCellType">text, integer, decimal, boolean, datetime or formula, in any case. Numbers and dates are read in invariant format (1.5, 2024-01-31). text also formats the cell as text. Empty or any other value writes the text as it is.</param>
+		/// <param name="ssCellFormat">Formatting applied to the cell. Empty font, colour, fill and number format leave those unchanged, but flags such as Bold and Locked are always set from it.</param>
 		void MssCell_WriteByNameWithFormat(object ssWorksheet, string ssCellName, string ssCellValue, string ssCellType, RCCellFormatRecord ssCellFormat);
 
 		/// <summary>
-		/// Write a dataset to a range of column cells
+		/// Writes a list of values across one row, from Row and ColumnStart to the right, one cell per item, converted by CellType. Replaces formulas and keeps the cells&apos; formatting. An empty list writes nothing.
 		/// </summary>
-		/// <param name="ssWorksheet"></param>
-		/// <param name="ssRow"></param>
-		/// <param name="ssColumnStart"></param>
-		/// <param name="ssValueList"></param>
-		/// <param name="ssCellType"></param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssRow">1-based row that receives the values.</param>
+		/// <param name="ssColumnStart">1-based column of the first value; the others go to its right.</param>
+		/// <param name="ssValueList">The values to write, one cell per item.</param>
+		/// <param name="ssCellType">integer, decimal, boolean or datetime converts every value, read in invariant format; text that doesn&apos;t convert throws. Anything else, including text and formula, writes the text as it is.</param>
 		void MssCell_WriteColumnRange(object ssWorksheet, int ssRow, int ssColumnStart, RLValueRecordList ssValueList, string ssCellType);
 
 		/// <summary>
-		/// Write a dataset to a range of column cells
-		/// Accepts format for the target cells
+		/// Writes a list of values across one row, from Row and ColumnStart to the right, one cell per item, converted by CellType. Replaces formulas and applies CellFormat. An empty list writes nothing.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet to write to</param>
-		/// <param name="ssRow">rownumber</param>
-		/// <param name="ssColumnStart">Start column (integer)</param>
-		/// <param name="ssValueList">Values to write to columns</param>
-		/// <param name="ssCellType">Type can by text (default), datetime, integer, decimal, boolean</param>
-		/// <param name="ssCellFormat">CellFormat for the target cells</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssRow">1-based row that receives the values.</param>
+		/// <param name="ssColumnStart">1-based column of the first value; the others go to its right.</param>
+		/// <param name="ssValueList">The values to write, one cell per item.</param>
+		/// <param name="ssCellType">integer, decimal, boolean or datetime converts every value, read in invariant format; text that doesn&apos;t convert throws. Anything else, including text and formula, writes the text as it is.</param>
+		/// <param name="ssCellFormat">Formatting applied to the written cells. Empty font, colour, fill and number format leave those unchanged, but flags such as Bold and Locked are always set from it.</param>
 		void MssCell_WriteColumnRangeWithFormat(object ssWorksheet, int ssRow, int ssColumnStart, RLValueRecordList ssValueList, string ssCellType, RCCellFormatRecord ssCellFormat);
 
 		/// <summary>
-		/// Write a image on a cell, defined by its index.
+		/// Places an image with its top-left corner at the cell at a 1-based Row and Column, at the image&apos;s own size. Throws for an empty or invalid image, or one that would end beyond the sheet.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">row number</param>
-		/// <param name="ssColumn">column number</param>
-		/// <param name="ssImageName">The image name</param>
-		/// <param name="ssImage">The image to write.</param>
+		/// <param name="ssWorksheet">The worksheet that receives the image.</param>
+		/// <param name="ssRow">1-based row of the cell for the image&apos;s top-left corner.</param>
+		/// <param name="ssColumn">1-based column of the cell for the image&apos;s top-left corner (A = 1).</param>
+		/// <param name="ssImageName">Name of the picture in the worksheet.</param>
+		/// <param name="ssImage">The image: PNG, JPEG, GIF or BMP, up to 40 megapixels. Empty or other content throws.</param>
 		void MssCell_WriteImageByIndex(object ssWorksheet, int ssRow, int ssColumn, string ssImageName, byte[] ssImage);
 
 		/// <summary>
-		/// Write a image on a cell, defined by its name.
+		/// Places an image with its top-left corner at the cell with the given address, such as A4, at the image&apos;s own size. Throws for an empty or invalid image, or one that would end beyond the sheet.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssCellName">Cell-name (eg A4)</param>
-		/// <param name="ssImageName">The image name</param>
-		/// <param name="ssImage">The image to write.</param>
+		/// <param name="ssWorksheet">The worksheet that receives the image.</param>
+		/// <param name="ssCellName">Cell for the image&apos;s top-left corner, such as A4.</param>
+		/// <param name="ssImageName">Name of the picture in the worksheet.</param>
+		/// <param name="ssImage">The image: PNG, JPEG, GIF or BMP, up to 40 megapixels. Empty or other content throws.</param>
 		void MssCell_WriteImageByName(object ssWorksheet, string ssCellName, string ssImageName, byte[] ssImage);
 
 		/// <summary>
-		/// Write a dataset to a range of cells.
-		/// Accepts format for the target cells
+		/// Writes a record list from RowStart and ColumnStart, without headers: one row per record, one column per attribute. Replaces formulas and applies CellFormat. An empty list writes nothing.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet to write to</param>
-		/// <param name="ssRowStart">Start row (integer)</param>
-		/// <param name="ssColumnStart">Start column (integer)</param>
-		/// <param name="ssDataSet">Data to write</param>
-		/// <param name="ssCellFormat">CellFormat for the target cells</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssRowStart">1-based row of the first cell written.</param>
+		/// <param name="ssColumnStart">1-based column of the first cell written (A = 1).</param>
+		/// <param name="ssDataSet">A list of a record or structure; anything else throws. Dates become Excel dates, and dates on or before 1901-01-01 (such as NullDate()) are left empty.</param>
+		/// <param name="ssCellFormat">Formatting applied to the written cells. Empty font, colour, fill and number format leave those unchanged, but flags such as Bold and Locked are always set from it.</param>
 		void MssCell_WriteRangeWithFormat(object ssWorksheet, int ssRowStart, int ssColumnStart, object ssDataSet, RCCellFormatRecord ssCellFormat);
 
 		/// <summary>
-		/// Add a worksheet to work on by its name
+		/// Adds an empty worksheet with the given name after the last sheet and returns it. Throws if the name is longer than 31 characters, contains : \ / ? * [ ], or starts or ends with an apostrophe.
 		/// </summary>
-		/// <param name="ssWorkbook">Workbook where the sheet is to be added</param>
-		/// <param name="ssWorksheetName">The name of the spreadsheet to create</param>
-		/// <param name="ssWorksheet">The newly added worksheet</param>
+		/// <param name="ssWorkbook">The workbook to add the worksheet to.</param>
+		/// <param name="ssWorksheetName">Name of the new worksheet: at most 31 characters, without : \ / ? * [ ], and not starting or ending with an apostrophe.</param>
+		/// <param name="ssWorksheet">The new worksheet.</param>
 		void MssWorkbook_AddName(object ssWorkbook, string ssWorksheetName, out object ssWorksheet);
 
 		/// <summary>
-		/// Set the active sheet
+		/// Makes a worksheet the active, selected tab when the file is opened. WorksheetIndex above 0 is used before WorksheetName; when both are empty nothing changes. Throws for an index or name that does not exist.
 		/// </summary>
-		/// <param name="ssWorkbook"></param>
-		/// <param name="ssWorksheetName"></param>
-		/// <param name="ssWorksheetIndex"></param>
+		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
+		/// <param name="ssWorksheetName">Name of the worksheet to activate. Ignored when WorksheetIndex is above 0.</param>
+		/// <param name="ssWorksheetIndex">1-based position of the worksheet to activate. 0 uses WorksheetName instead.</param>
 		void MssWorksheet_SetActive(object ssWorkbook, string ssWorksheetName, int ssWorksheetIndex);
 
 		/// <summary>
-		/// Action is used to add Drop down list.
+		/// Adds a drop-down list to CellRange, with the items of ItemsList or, when ItemsAddress is set, the values in those cells. Throws when there are no items, or the ItemsList items are over 255 characters in total.
 		/// </summary>
-		/// <param name="ssWorksheet">Current worksheet the values to be added.</param>
-		/// <param name="ssItemsList">Items values to be added to dropdown.</param>
-		/// <param name="ssItemsAddress">Instead of using the itemslist to make a list of values, you can refer to a location within your Excel sheet for the list of values. Example: &quot;=B10:B20&quot; or &quot;=Sheet2!$C$1:$C$1000&quot;</param>
-		/// <param name="ssCellRange">Sheet Cell range on which dropdown to be added, e.g. &quot;B:B&quot;</param>
-		/// <param name="ssTitleMessage">Dropdown title message to be shown.</param>
-		/// <param name="ssPromptMessage">Dropdown propmt message to be shown.</param>
-		/// <param name="ssShowError">Show error when using invalid input on dropdown</param>
-		/// <param name="ssCustomErrorMessage">Error to be shown when using invalid input on dropdown</param>
-		/// <param name="ssCustomErrorTitle">Title of error popup to be shown when using invalid input on dropdown</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssItemsList">The items to offer, from each record&apos;s ItemText; at most 255 characters in total. Ignored when ItemsAddress is set.</param>
+		/// <param name="ssItemsAddress">Cells that hold the items, such as =B10:B20 or =Sheet2!$C$1:$C$1000. When set, ItemsList is ignored. The address is not checked.</param>
+		/// <param name="ssCellRange">Cells that get the drop-down, such as B2:B100 or B:B. An empty or invalid address throws.</param>
+		/// <param name="ssTitleMessage">Title of the message shown when one of the cells is selected.</param>
+		/// <param name="ssPromptMessage">Text of the message shown when one of the cells is selected.</param>
+		/// <param name="ssShowError">True shows the error message when a value not in the list is entered. False accepts any value.</param>
+		/// <param name="ssCustomErrorMessage">Text of the error message. Used only when ShowError is True.</param>
+		/// <param name="ssCustomErrorTitle">Title of the error message. Used only when ShowError is True.</param>
 		void MssWorksheet_AddDropdown(object ssWorksheet, RLItemsRecordList ssItemsList, string ssItemsAddress, string ssCellRange, string ssTitleMessage, string ssPromptMessage, bool ssShowError, string ssCustomErrorMessage, string ssCustomErrorTitle);
 
 		/// <summary>
-		/// Set the footer on the specified worksheet.
-		/// To insert fields use the following:
-		/// Filename: &amp;F
-		/// Sheet name: &amp;A
-		/// Last saved date: &amp;D
-		/// Last saved time: &amp;T
-		/// Page number: &amp;P
-		/// Number of pages: &amp;N
-		/// To set the color of the following part of the section using &amp;K immediately followed by a hexadecimal RGB color
-		/// To set the color to red for example use &amp;KFF0000
-		/// eg Set the LeftSection to red and include the filename, set LeftSection to &quot;&amp;KFF0000Here is the filename &amp;F&quot;
+		/// Sets the left, centre and right sections of the page footer, on odd and even pages. All three are replaced, images included. Codes: &amp;F file name, &amp;A sheet name, &amp;D date, &amp;T time, &amp;P page number, &amp;N page count, &amp;KFF0000 colour.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet for which the footer is to be set.</param>
-		/// <param name="ssLeftSection">The content for the left section.</param>
-		/// <param name="ssCenterSection">The content for the center section.</param>
-		/// <param name="ssRightSection">The content for the right section.</param>
+		/// <param name="ssWorksheet">The worksheet to set up for printing.</param>
+		/// <param name="ssLeftSection">Text of the left section, with codes such as &amp;P. Empty leaves the section blank.</param>
+		/// <param name="ssCenterSection">Text of the centre section, with codes such as &amp;P. Empty leaves the section blank.</param>
+		/// <param name="ssRightSection">Text of the right section, with codes such as &amp;P. Empty leaves the section blank.</param>
 		void MssWorksheet_SetFooter(object ssWorksheet, string ssLeftSection, string ssCenterSection, string ssRightSection);
 
 		/// <summary>
-		/// Set the header of the specified worksheet.
-		/// To insert fields use the following:
-		/// Filename: &amp;F
-		/// Sheet name: &amp;A
-		/// Last saved date: &amp;D
-		/// Last saved time: &amp;T
-		/// Page number: &amp;P
-		/// Number of pages: &amp;N
-		/// To set the color of the following part of the section using &amp;K immediately followed by a hexadecimal RGB color
-		/// To set the color to red for example use &amp;KFF0000
-		/// eg Set the LeftSection to red and include the filename, set LeftSection to &quot;&amp;KFF0000Here is the filename &amp;F&quot;
+		/// Sets the left, centre and right sections of the page header, on odd and even pages. All three are replaced, images included. Codes: &amp;F file name, &amp;A sheet name, &amp;D date, &amp;T time, &amp;P page number, &amp;N page count, &amp;KFF0000 colour.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet for which the header is to be set.</param>
-		/// <param name="ssLeftSection">The content for the left section.</param>
-		/// <param name="ssCenterSection">The content for the center section.</param>
-		/// <param name="ssRightSection">The content for the right section.</param>
+		/// <param name="ssWorksheet">The worksheet to set up for printing.</param>
+		/// <param name="ssLeftSection">Text of the left section, with codes such as &amp;P. Empty leaves the section blank.</param>
+		/// <param name="ssCenterSection">Text of the centre section, with codes such as &amp;P. Empty leaves the section blank.</param>
+		/// <param name="ssRightSection">Text of the right section, with codes such as &amp;P. Empty leaves the section blank.</param>
 		void MssWorksheet_SetHeader(object ssWorksheet, string ssLeftSection, string ssCenterSection, string ssRightSection);
 
 		/// <summary>
-		/// Get the left, center and right sections for the odd or even page header of the specified worksheet.
+		/// Returns the left, centre and right sections of the odd-page or even-page header as stored, with codes such as &amp;P left as text. A section that isn&apos;t set is empty.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet from which to retrieve the header.</param>
-		/// <param name="ssIsEven">If True, retrieves the even page header, otherwise the odd page header.</param>
-		/// <param name="ssLeftSection">The left section of the header.</param>
-		/// <param name="ssCenterSection">The center section of the header.</param>
-		/// <param name="ssRightSection">The right section of the header.</param>
+		/// <param name="ssWorksheet">The worksheet to read.</param>
+		/// <param name="ssIsEven">True reads the even-page header, False the odd-page header.</param>
+		/// <param name="ssLeftSection">Text of the left section, with any codes. Empty when the section has no text.</param>
+		/// <param name="ssCenterSection">Text of the centre section, with any codes. Empty when the section has no text.</param>
+		/// <param name="ssRightSection">Text of the right section, with any codes. Empty when the section has no text.</param>
 		void MssWorksheet_GetHeader(object ssWorksheet, bool ssIsEven, out string ssLeftSection, out string ssCenterSection, out string ssRightSection);
 
 		/// <summary>
-		/// Get the left, center and right sections for the odd or even page footer of the specified worksheet.
+		/// Returns the left, centre and right sections of the odd-page or even-page footer as stored, with codes such as &amp;P left as text. A section that isn&apos;t set is empty.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet for which to get the footer.</param>
-		/// <param name="ssIsEven">If True, retrieves the even page footer, otherwise the odd page footer.</param>
-		/// <param name="ssLeftSection">The left section of the footer.</param>
-		/// <param name="ssCenterSection">The center section of the footer.</param>
-		/// <param name="ssRightSection">The right section of the footer.</param>
+		/// <param name="ssWorksheet">The worksheet to read.</param>
+		/// <param name="ssIsEven">True reads the even-page footer, False the odd-page footer.</param>
+		/// <param name="ssLeftSection">Text of the left section, with any codes. Empty when the section has no text.</param>
+		/// <param name="ssCenterSection">Text of the centre section, with any codes. Empty when the section has no text.</param>
+		/// <param name="ssRightSection">Text of the right section, with any codes. Empty when the section has no text.</param>
 		void MssWorksheet_GetFooter(object ssWorksheet, bool ssIsEven, out string ssLeftSection, out string ssCenterSection, out string ssRightSection);
 
 		/// <summary>
-		/// Clear value of a cell, defined by its index.
-		/// Option to specify whether the cell is part of a merged group or not.
+		/// Empties the cell at Row and StartColumn (an empty cell is not the same as 0 or an empty text). With IsMerged True it empties the cells from StartColumn to EndColumn in that row and merges them.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">Row Number</param>
-		/// <param name="ssStartColumn">Column Number</param>
-		/// <param name="ssEndColumn">Column Number, Mandatory if IsMerged is True</param>
-		/// <param name="ssIsMerged">If True, the cells from StartColumn to EndColumn are a merged range: its value is cleared and the range stays merged.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRow">1-based row number.</param>
+		/// <param name="ssStartColumn">1-based column of the cell to empty, or of the first cell of the merged range.</param>
+		/// <param name="ssEndColumn">1-based column of the last cell of the merged range. Must be above 0 when IsMerged is True; ignored otherwise.</param>
+		/// <param name="ssIsMerged">True empties the cells from StartColumn to EndColumn and leaves them merged. False empties only the StartColumn cell.</param>
 		void MssCell_ClearValueByIndex(object ssWorksheet, int ssRow, int ssStartColumn, int ssEndColumn, bool ssIsMerged);
 
 		/// <summary>
-		/// Clear the value of a cell, defined by its name.
-		/// Option to specify whether the cell is part of a merged group or not.
+		/// Empties the cell with the given address (an empty cell is not the same as 0 or an empty text). With IsMerged True, CellName is a range such as A1:B1, which is emptied and left merged.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssCellName">Cell name (eg A1:B1, if cells are merged; eg A1, if single cell)</param>
-		/// <param name="ssIsMerged">If True, CellName is a merged range (eg A1:B1): its value is cleared and the range stays merged.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssCellName">Address of the cell to empty, such as A1. With IsMerged True, the merged range, such as A1:B1.</param>
+		/// <param name="ssIsMerged">True empties the range in CellName and leaves it merged. False empties the cell at CellName.</param>
 		void MssCell_ClearValueByName(object ssWorksheet, string ssCellName, bool ssIsMerged);
 
 		/// <summary>
-		/// Reads formula of a cell, defined by its index.
+		/// Returns the formula of the cell at a 1-based Row and Column, without the leading =. Returns an empty text when the cell has no formula.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">Row Number</param>
-		/// <param name="ssColumn">Column Number</param>
-		/// <param name="ssFormula">The formula</param>
+		/// <param name="ssWorksheet">The worksheet to read from.</param>
+		/// <param name="ssRow">1-based row number.</param>
+		/// <param name="ssColumn">1-based column number (A = 1).</param>
+		/// <param name="ssFormula">The formula, such as SUM(A1:A2). Empty when the cell has no formula.</param>
 		void MssCell_ReadFormulaByIndex(object ssWorksheet, int ssRow, int ssColumn, out string ssFormula);
 
 		/// <summary>
-		/// Input text address and get back the Row/Col values
+		/// Splits a cell or range address, such as AB47 or A11:AB47, into 1-based row and column numbers; for a single cell the end equals the start. Throws for an empty or invalid address, or one beyond XFD1048576.
 		/// </summary>
-		/// <param name="ssAddress">Text address, e.g. AB47 or A11:AB47</param>
-		/// <param name="ssRowStart">Address row or range start row</param>
-		/// <param name="ssColStart">Address col or range start column</param>
-		/// <param name="ssRowEnd">Range end row</param>
-		/// <param name="ssColEnd">Range end column</param>
+		/// <param name="ssAddress">Cell or range address such as AB47 or A11:AB47, in any case. A whole column such as A:A is accepted.</param>
+		/// <param name="ssRowStart">1-based row of the cell, or the first row of the range.</param>
+		/// <param name="ssColStart">1-based column of the cell, or the first column of the range (A = 1).</param>
+		/// <param name="ssRowEnd">1-based last row of the range; RowStart for a single cell, 1048576 for a whole column.</param>
+		/// <param name="ssColEnd">1-based last column of the range; ColStart for a single cell.</param>
 		void MssAddress_From_Text(string ssAddress, out int ssRowStart, out int ssColStart, out int ssRowEnd, out int ssColEnd);
 
 		/// <summary>
-		/// Input Row/Col values and get the text address
+		/// Builds an address from 1-based row and column numbers: a cell such as AB47, or a range such as C11:AB47 when RowEnd and ColEnd are set. Throws when RowStart or ColStart is below 1, or a value is beyond XFD1048576.
 		/// </summary>
-		/// <param name="ssRowStart">Start row of the address</param>
-		/// <param name="ssColStart">Start column of the address</param>
-		/// <param name="ssRowEnd">End row of the address or zero</param>
-		/// <param name="ssColEnd">End column of the address or zero</param>
-		/// <param name="ssAddress">Text address, e.g. AB47 or C11:AB47</param>
+		/// <param name="ssRowStart">1-based row of the cell, or the first row of the range.</param>
+		/// <param name="ssColStart">1-based column of the cell, or the first column of the range (A = 1).</param>
+		/// <param name="ssRowEnd">1-based last row of the range. When RowEnd or ColEnd is 0, the address is the single cell.</param>
+		/// <param name="ssColEnd">1-based last column of the range. When RowEnd or ColEnd is 0, the address is the single cell.</param>
+		/// <param name="ssAddress">The address, such as AB47, or C11:AB47 for a range.</param>
 		void MssAddress_From_RowCol(int ssRowStart, int ssColStart, int ssRowEnd, int ssColEnd, out string ssAddress);
 
 		/// <summary>
-		/// Get the Microsoft Office properties of the Excel document.
+		/// Returns the workbook&apos;s document properties: Author, Category, Comments, Company, Keywords, LastModifiedBy, Manager, Status, Subject and Title. A property that isn&apos;t set is empty.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook</param>
-		/// <param name="ssProperties">The Microsoft Office properties of the Excel document.</param>
+		/// <param name="ssWorkbook">The workbook to read.</param>
+		/// <param name="ssProperties">The ten document properties. A property that isn&apos;t set is empty.</param>
 		void MssExcel_GetProperties(object ssWorkbook, out RCOfficePropertiesRecord ssProperties);
 
 		/// <summary>
-		/// Set the Microsoft Office properties of the Excel document.
+		/// Sets the workbook&apos;s document properties from Properties. With IgnoreBlank True, empty fields keep their current values; with False, empty fields clear the property.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook</param>
-		/// <param name="ssProperties">The Microsoft Office properties of the Excel document.</param>
-		/// <param name="ssIgnoreBlank">If True, any blank properties in the Properties structure provided will be left with their existing values. If False, any blank properties in the Properties structure provided will be set to blank.</param>
+		/// <param name="ssWorkbook">The workbook to change.</param>
+		/// <param name="ssProperties">The properties to set: Author, Category, Comments, Company, Keywords, LastModifiedBy, Manager, Status, Subject and Title.</param>
+		/// <param name="ssIgnoreBlank">True leaves a property unchanged when its field in Properties is empty. False clears it.</param>
 		void MssExcel_SetProperties(object ssWorkbook, RCOfficePropertiesRecord ssProperties, bool ssIgnoreBlank);
 
 		/// <summary>
-		/// Clear all Microsoft Office properties of the Excel document. To only clear some properties, set the associated &quot;Clear&quot; attribute to True for the properties to clear, and the remaining ones false. The default behaviour is to clear all properties.
+		/// Clears the workbook&apos;s document properties. Each Clear input selects one property and defaults to True, so by default all of them are cleared; set the ones to keep to False.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook.</param>
-		/// <param name="ssClearTitle">If True, clears the Title property.</param>
-		/// <param name="ssClearSubject">If True, clears the Subject property.</param>
-		/// <param name="ssClearAuthor">If True, clears the Author property.</param>
-		/// <param name="ssClearComments">If True, clears the Comments property.</param>
-		/// <param name="ssClearKeywords">If True, clears the Keywords property.</param>
-		/// <param name="ssClearLastModifiedBy">If True, clears the LastModifiedBy  property.</param>
-		/// <param name="ssClearCategory">If True, clears the Category property.</param>
-		/// <param name="ssClearStatus">If True, clears the Status property.</param>
-		/// <param name="ssClearCompany">If True, clears the Company property.</param>
-		/// <param name="ssClearManager">If True, clears the Manager property.</param>
+		/// <param name="ssWorkbook">The workbook to change.</param>
+		/// <param name="ssClearTitle">True clears the Title property.</param>
+		/// <param name="ssClearSubject">True clears the Subject property.</param>
+		/// <param name="ssClearAuthor">True clears the Author property.</param>
+		/// <param name="ssClearComments">True clears the Comments property.</param>
+		/// <param name="ssClearKeywords">True clears the Keywords property.</param>
+		/// <param name="ssClearLastModifiedBy">True clears the LastModifiedBy property.</param>
+		/// <param name="ssClearCategory">True clears the Category property.</param>
+		/// <param name="ssClearStatus">True clears the Status property.</param>
+		/// <param name="ssClearCompany">True clears the Company property.</param>
+		/// <param name="ssClearManager">True clears the Manager property.</param>
 		void MssExcel_ClearProperties(object ssWorkbook, bool ssClearTitle, bool ssClearSubject, bool ssClearAuthor, bool ssClearComments, bool ssClearKeywords, bool ssClearLastModifiedBy, bool ssClearCategory, bool ssClearStatus, bool ssClearCompany, bool ssClearManager);
 
 		/// <summary>
-		/// Copy a range of rows
+		/// Copies the cells of RangeStart, values and formatting, to RangeEnd on the same worksheet. Cells already at the destination are overwritten; the source is not changed. Throws for an empty or invalid address.
 		/// </summary>
-		/// <param name="ssWorksheet"></param>
-		/// <param name="ssRangeStart">Example: A1:B5</param>
-		/// <param name="ssRangeEnd">Example: G1:H5</param>
+		/// <param name="ssWorksheet">The worksheet that holds both ranges.</param>
+		/// <param name="ssRangeStart">The source: a cell or range such as A1:B5.</param>
+		/// <param name="ssRangeEnd">The destination: a cell or range such as G1:H5. Cells there are overwritten.</param>
 		void MssWorksheet_CopyRange(object ssWorksheet, string ssRangeStart, string ssRangeEnd);
 
 		/// <summary>
-		/// Action to convert Hex code of color to RGB value
+		/// Converts a hex colour such as #FF0000 to the text RGB(255, 0, 0). An empty code, or &quot;No Fill Color&quot; from Cell_GetFillColorByIndex, returns &quot;No Fill Color&quot;.
 		/// </summary>
-		/// <param name="ssHexCode">Color hex code (eg. #FFFFFF)</param>
-		/// <param name="ssRGB">Color RGB value (eg. RGB(255, 255, 255))</param>
+		/// <param name="ssHexCode">Hex colour such as #FFFFFF, in any case.</param>
+		/// <param name="ssRGB">Text such as RGB(255, 255, 255), or &quot;No Fill Color&quot; when HexCode was empty or &quot;No Fill Color&quot;.</param>
 		void MssUtil_ConvertHexCodeToRGB(string ssHexCode, out string ssRGB);
 
 		/// <summary>
-		/// Get fill color of a cell, defined by its index.
+		/// Returns the fill colour of the cell at a 1-based Row and Column as #RRGGBB, or the text &quot;No Fill Color&quot; when the cell has no RGB fill colour.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">Row number
-		/// </param>
-		/// <param name="ssColumn">Column number</param>
-		/// <param name="ssFillColor">Fill color of the cell</param>
+		/// <param name="ssWorksheet">The worksheet to read.</param>
+		/// <param name="ssRow">1-based row number.</param>
+		/// <param name="ssColumn">1-based column number (A = 1).</param>
+		/// <param name="ssFillColor">Hex colour such as #FF0000, or &quot;No Fill Color&quot; when the cell has no RGB fill colour.</param>
 		void MssCell_GetFillColorByIndex(object ssWorksheet, int ssRow, int ssColumn, out string ssFillColor);
 
 		/// <summary>
-		/// Get fill color of a cell, defined by its name.
+		/// Returns the fill colour of the cell with the given address, such as A1, as #RRGGBB, or the text &quot;No Fill Color&quot; when the cell has no RGB fill colour.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssCellName">Cell name (eg. A1)</param>
-		/// <param name="ssFillColor">Fill color of the cell</param>
+		/// <param name="ssWorksheet">The worksheet to read.</param>
+		/// <param name="ssCellName">Address of the cell, such as A1.</param>
+		/// <param name="ssFillColor">Hex colour such as #FF0000, or &quot;No Fill Color&quot; when the cell has no RGB fill colour.</param>
 		void MssCell_GetFillColorByName(object ssWorksheet, string ssCellName, out string ssFillColor);
 
 		/// <summary>
-		/// Freeze cells, defined by row and column numbers.
-		/// 
-		/// Example:
-		/// - Choosing row = 2, column = 1 will freeze the first row.
-		/// - Choosing row = 1, column = 2 will freeze the first column.
+		/// Freezes the rows above Row and the columns left of Column, replacing any earlier freeze. Row 2, Column 1 freezes the first row; Row 1, Column 2 the first column; Row 1, Column 1 removes the freeze.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssRow">Row Number</param>
-		/// <param name="ssColumn">Column Number</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRow">1-based first row that scrolls; the rows above it are frozen. 1 freezes no rows.</param>
+		/// <param name="ssColumn">1-based first column that scrolls; the columns left of it are frozen. 1 freezes no columns.</param>
 		void MssCell_Freeze(object ssWorksheet, int ssRow, int ssColumn);
 
 		/// <summary>
-		/// Get all merged cell ranges in the selected workbook.
-		/// E.g., Worksheet: Sheet1
-		/// A1:B2; D4:E4
-		/// Worksheet: Sheet2
-		/// C3:D5
+		/// Returns the merged cell ranges of every worksheet as one text: a line &quot;Worksheet: &lt;name&gt;&quot; and then its ranges separated by &quot;; &quot;. Returns &quot;No merged cells found in any worksheet.&quot; when there are none.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook to work with</param>
-		/// <param name="ssMergedRange">Ranges of the merged cells</param>
+		/// <param name="ssWorkbook">The workbook to read.</param>
+		/// <param name="ssMergedRange">The merged ranges per worksheet, such as &quot;Worksheet: Sheet1&quot; followed by &quot;A1:B2; D4:E4&quot; on the next line. Sheets without merged cells are left out.</param>
 		void MssWorkbook_GetMergedCellRanges(object ssWorkbook, out string ssMergedRange);
 
 		/// <summary>
-		/// Gets the binary data of the workbook, setting worksheets to right-to-left view.
+		/// Sets every worksheet to right-to-left view and returns the workbook as .xlsx binary data. The setting stays on the open workbook, so later saves are right-to-left too.
 		/// </summary>
-		/// <param name="ssWorkbook">The workbook to work with</param>
-		/// <param name="ssBinaryData">The binary data of the file</param>
+		/// <param name="ssWorkbook">The workbook to save.</param>
+		/// <param name="ssBinaryData">The .xlsx file content, with every worksheet in right-to-left view.</param>
 		void MssWorkbook_SaveRightToLeft(object ssWorkbook, out byte[] ssBinaryData);
 
 		/// <summary>
-		/// Get all merged cell ranges in the selected worksheet. E.g., A1:A3; B1:C2.
+		/// Returns the merged cell ranges of the worksheet as one text separated by &quot;; &quot;, such as A1:A3; B1:C2. When there are none, it returns the text &quot;No merged cells found.&quot; instead of an empty value.
 		/// </summary>
-		/// <param name="ssWorksheet">Worksheet on which the cell resides</param>
-		/// <param name="ssMergedRange">Ranges of the merged cells</param>
+		/// <param name="ssWorksheet">The worksheet whose merged ranges are read.</param>
+		/// <param name="ssMergedRange">A1-style ranges separated by &quot;; &quot;, such as A1:A3; B1:C2. &quot;No merged cells found.&quot; when the worksheet has no merged cells.</param>
 		void MssWorksheet_GetMergedCellRanges(object ssWorksheet, out string ssMergedRange);
 
 		/// <summary>
-		/// Group a contiguous range of columns into a collapsible/expandable outline. Excel shows an outline bracket with a +/- toggle; the group can optionally be created already collapsed.
+		/// Groups columns StartColumn to EndColumn into an outline at OutlineLevel. With Collapsed True the columns are hidden, with False they are shown. Does nothing if StartColumn is after EndColumn.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssStartColumn">The first column of the group (1-based; A = 1).</param>
-		/// <param name="ssEndColumn">The last column of the group (1-based; A = 1).</param>
-		/// <param name="ssOutlineLevel">Outline (nesting) level. 1 for a top-level group; higher for nested groups. 0 or empty is treated as 1.</param>
-		/// <param name="ssCollapsed">If True, the group is created collapsed and its rows are hidden; if False, expanded (rows visible).</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssStartColumn">1-based first column of the group (A = 1).</param>
+		/// <param name="ssEndColumn">1-based last column of the group, included.</param>
+		/// <param name="ssOutlineLevel">Outline (nesting) level: 1 for a top-level group, higher for nested groups. 0 or less is treated as 1.</param>
+		/// <param name="ssCollapsed">True collapses the group and hides its columns. False leaves it expanded with its columns shown.</param>
 		void MssColumn_Group(object ssWorksheet, int ssStartColumn, int ssEndColumn, int ssOutlineLevel, bool ssCollapsed);
 
 		/// <summary>
-		/// Remove outline grouping from a range of rows — clears the outline level and makes the rows visible again.
+		/// Removes the outline from rows StartRow to EndRow and shows them, including rows that were hidden on their own.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssStartRow">The first row to ungroup (1-based).</param>
-		/// <param name="ssEndRow">The last row to ungroup (1-based).</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssStartRow">1-based first row to ungroup.</param>
+		/// <param name="ssEndRow">1-based last row to ungroup, included.</param>
 		void MssRow_Ungroup(object ssWorksheet, int ssStartRow, int ssEndRow);
 
 		/// <summary>
-		/// Group a contiguous range of columns into a collapsible/expandable outline. Excel shows an outline bracket with a +/- toggle; the group can optionally be created already collapsed.
+		/// Groups rows StartRow to EndRow into an outline at OutlineLevel. With Collapsed True the rows are hidden, with False they are shown. Does nothing if StartRow is after EndRow.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssStartRow">The first column of the group (1-based; A = 1).</param>
-		/// <param name="ssEndRow">The last column of the group (1-based; A = 1).</param>
-		/// <param name="ssOutlineLevel">Outline (nesting) level. 1 for a top-level group; higher for nested groups. 0 or empty is treated as 1.</param>
-		/// <param name="ssCollapsed">If True, the group is created collapsed and its rows are hidden; if False, expanded (rows visible).</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssStartRow">1-based first row of the group.</param>
+		/// <param name="ssEndRow">1-based last row of the group, included.</param>
+		/// <param name="ssOutlineLevel">Outline (nesting) level: 1 for a top-level group, higher for nested groups. 0 or less is treated as 1.</param>
+		/// <param name="ssCollapsed">True collapses the group and hides its rows. False leaves it expanded with its rows shown.</param>
 		void MssRow_Group(object ssWorksheet, int ssStartRow, int ssEndRow, int ssOutlineLevel, bool ssCollapsed);
 
 		/// <summary>
-		/// Remove outline grouping from a range of columns — clears the outline level and makes the columns visible again.
+		/// Removes the outline from columns StartColumn to EndColumn and shows them, including columns that were hidden on their own.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssStartColumn">The first column to ungroup (1-based; A = 1).</param>
-		/// <param name="ssEndColumn">The last column to ungroup (1-based; A = 1).</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssStartColumn">1-based first column to ungroup (A = 1).</param>
+		/// <param name="ssEndColumn">1-based last column to ungroup, included.</param>
 		void MssColumn_Ungroup(object ssWorksheet, int ssStartColumn, int ssEndColumn);
 
 		/// <summary>
-		/// Define the cell range that will be printed for this worksheet (the print area saved in the file, used by Excel when printing). Pass an empty range to clear it and print the whole sheet.
+		/// Sets the range Excel prints for the worksheet. An empty Range clears the print area, so the whole sheet prints. Throws for an invalid address or one on another worksheet.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRange">Print area in A1 notation, e.g. A1:H50. Empty clears it.</param>
+		/// <param name="ssWorksheet">The worksheet to set up for printing.</param>
+		/// <param name="ssRange">Print area such as A1:H50; several areas are separated by commas. A sheet prefix must name this worksheet. Empty clears the print area.</param>
 		void MssWorksheet_SetPrintArea(object ssWorksheet, string ssRange);
 
 		/// <summary>
-		/// Configure how the worksheet prints when opened in Excel: page orientation, paper size, and optional fit-to-page scaling (fit to a number of pages wide/tall).
+		/// Sets the print orientation, paper size and fit-to-page scaling of the worksheet. Orientation is set on every call: Portrait unless Landscape is given. PaperSize 0 keeps the current paper size.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssOrientation">Portrait or Landscape.</param>
-		/// <param name="ssPaperSize">Paper-size code; 0 = leave unchanged. Common: 9 = A4, 1 = Letter, 8 = A3, 5 = Legal.</param>
-		/// <param name="ssFitToPage">Scale the sheet to fit the page(s).</param>
-		/// <param name="ssFitToWidth">Pages wide (when FitToPage).</param>
-		/// <param name="ssFitToHeight">Pages tall (0 = automatic).</param>
+		/// <param name="ssWorksheet">The worksheet to set up for printing.</param>
+		/// <param name="ssOrientation">Landscape or Portrait, in any case. Empty or any other text means Portrait.</param>
+		/// <param name="ssPaperSize">Excel paper size code, such as 9 = A4, 1 = Letter, 8 = A3, 5 = Legal. 0 keeps the current paper size.</param>
+		/// <param name="ssFitToPage">True scales the sheet to FitToWidth by FitToHeight pages. False turns fit-to-page off and ignores both.</param>
+		/// <param name="ssFitToWidth">Number of pages wide when FitToPage is True. 0 keeps the current value.</param>
+		/// <param name="ssFitToHeight">Number of pages tall when FitToPage is True; 0 means as many as needed.</param>
 		void MssWorksheet_SetPageLayout(object ssWorksheet, string ssOrientation, int ssPaperSize, bool ssFitToPage, int ssFitToWidth, int ssFitToHeight);
 
 		/// <summary>
-		/// Set the rows and/or columns that repeat on every printed page (e.g. a header row that should appear at the top of each page).
+		/// Sets the rows and columns repeated on every printed page. Each call replaces the previous setting; an empty part means none, so both empty removes the print titles.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRepeatRows">Rows repeated on every printed page, e.g. 1:1 or 1:2. Empty = none.</param>
-		/// <param name="ssRepeatColumns">Columns repeated on every page, e.g. A:A. Empty = none.</param>
+		/// <param name="ssWorksheet">The worksheet to set up for printing.</param>
+		/// <param name="ssRepeatRows">Rows repeated at the top of each page, such as 1:1 or 1:2. Empty means none.</param>
+		/// <param name="ssRepeatColumns">Columns repeated at the left of each page, such as A:A or A:B. Empty means none.</param>
 		void MssWorksheet_SetPrintTitles(object ssWorksheet, string ssRepeatRows, string ssRepeatColumns);
 
 		/// <summary>
-		/// Set the page margins (top, bottom, left, right, header, footer) in inches, used by Excel when the worksheet is printed.
+		/// Sets the six page margins of the worksheet, in inches. All six are written on every call, so pass the current value for any margin you don&apos;t want to change.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssTop">Margin between the top edge of the page and the start of the content, in inches.</param>
-		/// <param name="ssBottom">Margin between the bottom edge of the page and the end of the content, in inches.</param>
-		/// <param name="ssLeft">Margin between the left edge of the page and the content, in inches.</param>
-		/// <param name="ssRight">Margin between the right edge of the page and the content, in inches.</param>
-		/// <param name="ssHeader">Distance from the top edge of the page to the page header, in inches. Should be smaller than the Top margin so the header sits above the content.</param>
-		/// <param name="ssFooter">Distance from the bottom edge of the page to the page footer, in inches. Should be smaller than the Bottom margin so the footer sits below the content.</param>
+		/// <param name="ssWorksheet">The worksheet to set up for printing.</param>
+		/// <param name="ssTop">Top margin in inches, such as 0.75.</param>
+		/// <param name="ssBottom">Bottom margin in inches, such as 0.75.</param>
+		/// <param name="ssLeft">Left margin in inches, such as 0.7.</param>
+		/// <param name="ssRight">Right margin in inches, such as 0.7.</param>
+		/// <param name="ssHeader">Distance from the top edge of the page to the header, in inches. Keep it smaller than Top so the header doesn&apos;t overlap the cells.</param>
+		/// <param name="ssFooter">Distance from the bottom edge of the page to the footer, in inches. Keep it smaller than Bottom so the footer doesn&apos;t overlap the cells.</param>
 		void MssWorksheet_SetMargins(object ssWorksheet, decimal ssTop, decimal ssBottom, decimal ssLeft, decimal ssRight, decimal ssHeader, decimal ssFooter);
 
 		/// <summary>
-		/// Turn a cell range into a native Excel Table (ListObject) with a built-in style, banded rows, header, and auto-filter — giving structured, filterable data instead of plain cells.
+		/// Turns Range into an Excel table with a built-in style. With ShowTotal a totals row is added below Range. Throws if Range has several areas or overlaps another table, or TableName is invalid or already used.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRange">Range incl. header row, e.g. A1:D20.</param>
-		/// <param name="ssTableName">Unique table name.</param>
-		/// <param name="ssTableStyle">e.g. None, Light1, Medium9, Dark1.</param>
-		/// <param name="ssShowHeader">Show the header row.</param>
-		/// <param name="ssShowFilter">Show auto-filter dropdowns.</param>
-		/// <param name="ssShowTotal">Show the totals row.</param>
+		/// <param name="ssWorksheet">The worksheet that holds the range.</param>
+		/// <param name="ssRange">One rectangular range including the header row, such as A1:D20, without the totals row.</param>
+		/// <param name="ssTableName">Name of the table, unique in the workbook.</param>
+		/// <param name="ssTableStyle">Built-in style name, in any case, such as None, Light1, Medium9 or Dark1. Empty or unknown means Medium2.</param>
+		/// <param name="ssShowHeader">True shows the header row. False hides it, and the filter buttons with it.</param>
+		/// <param name="ssShowFilter">True shows filter buttons in the header row. Ignored when ShowHeader is False.</param>
+		/// <param name="ssShowTotal">True adds a totals row below Range. Throws if Range already ends at the last row.</param>
 		void MssWorksheet_AddTable(object ssWorksheet, string ssRange, string ssTableName, string ssTableStyle, bool ssShowHeader, bool ssShowFilter, bool ssShowTotal);
 
 		/// <summary>
-		/// Add a clickable hyperlink to a cell, pointing to a URL, with optional display text shown in place of the raw link.
+		/// Turns a cell into a hyperlink. The cell shows DisplayText, or the Url when DisplayText is empty, in blue underlined text. An existing link is replaced. Throws for an empty or invalid CellName.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssCellName">Cell, e.g. A1.</param>
-		/// <param name="ssUrl">Full URL incl. scheme, e.g. https://example.com.</param>
-		/// <param name="ssDisplayText">Text shown in the cell; defaults to the URL.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssCellName">Address of the cell, such as A1.</param>
+		/// <param name="ssUrl">Link target including the scheme, such as https://example.com or mailto:someone@example.com.</param>
+		/// <param name="ssDisplayText">Text shown in the cell. When empty, the Url is shown.</param>
 		void MssCell_AddHyperlink(object ssWorksheet, string ssCellName, string ssUrl, string ssDisplayText);
 
 		/// <summary>
-		/// Set the color of the worksheet&apos;s sheet tab using a hex color code (e.g. #FF0000).
+		/// Sets the colour of the worksheet&apos;s tab. A value that is not a valid hex colour does not throw: the tab becomes white.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssHexColor">Hex color, e.g. #FF0000.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssHexColor">Hex colour such as #FF0000; the # is optional. Text that is not valid hex gives white.</param>
 		void MssWorksheet_SetTabColor(object ssWorksheet, string ssHexColor);
 
 		/// <summary>
-		/// Add a data-validation rule to a cell range using a DataValidation configuration (whole-number, decimal, date, text-length, or custom formula), with optional input prompt and error message.
+		/// Adds a data validation rule to CellRange. ValidationType is Integer, Decimal, DateTime, TextLength or Custom (a formula); for a list use Worksheet_AddDropdown. Any other type throws.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssCellRange">Range to validate, e.g. B2:B100.</param>
-		/// <param name="ssValidation">The validation rule configuration.</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssCellRange">Cells the rule applies to, such as B2:B100. An empty or invalid address throws.</param>
+		/// <param name="ssValidation">The rule: ValidationType, Operator, Formula1 and Formula2 (the bounds, in invariant format), AllowBlank, ErrorStyle and the error and prompt texts. Empty texts are left unset.</param>
 		void MssWorksheet_AddDataValidation(object ssWorksheet, string ssCellRange, RCDataValidationRecord ssValidation);
 
 		/// <summary>
-		/// Read every populated cell in a range into a list of {Row, Column, Value}, so the data can be processed in your logic.
+		/// Returns the cells of a range that have a value, as a list of Row, Column and Value. Empty cells are left out. An empty CellRange returns an empty list.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to read from.</param>
-		/// <param name="ssCellRange">Range to read, e.g. A1:E100.</param>
-		/// <param name="ssCells">One record per populated cell.</param>
+		/// <param name="ssCellRange">Range such as A1:E100, or a single cell such as B2. Empty returns an empty list.</param>
+		/// <param name="ssCells">One record per cell with a value: 1-based Row and Column, and Value as the stored value in text, with a full stop as decimal separator (no number format applied).</param>
 		void MssWorksheet_ReadRange(object ssWorksheet, string ssCellRange, out RLCellDataRecordList ssCells);
 
 		/// <summary>
-		/// Add in-cell sparkline mini-charts (line, column, or stacked) for a data range, placed in a location range.
+		/// Adds sparklines (small in-cell charts): one in each cell of LocationRange, each drawn from the matching row of DataRange.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssLocationRange">Where the sparklines go (one per cell), e.g. F2:F10.</param>
-		/// <param name="ssDataRange">The source data, e.g. A2:E10 (one row of data per sparkline).</param>
-		/// <param name="ssSparklineType">Line, Column, or Stacked.</param>
-		/// <param name="ssColor">Series color as hex, e.g. #638EC6. Blank = EPPlus default.</param>
+		/// <param name="ssWorksheet">The worksheet that receives the sparklines.</param>
+		/// <param name="ssLocationRange">Cells that hold the sparklines, one each, such as F2:F10.</param>
+		/// <param name="ssDataRange">Source data, such as A2:E10. Each row feeds one sparkline of LocationRange, in order.</param>
+		/// <param name="ssSparklineType">Line, Column or Stacked, in any case. Empty or unknown means Line.</param>
+		/// <param name="ssColor">Hex colour such as #638EC6. Empty keeps the default colour; text that is not valid hex gives white.</param>
 		void MssWorksheet_AddSparkline(object ssWorksheet, string ssLocationRange, string ssDataRange, string ssSparklineType, string ssColor);
 
 		/// <summary>
-		/// Returns the bounds of the populated area of a worksheet, so you can read a file whose size you don&apos;t know in advance.
+		/// Returns the first and last row and column of the used area of a worksheet, and its A1-style address. Positions are 1-based; an empty worksheet gives HasData False, zeros and an empty Address.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssHasData">False if the worksheet is empty</param>
-		/// <param name="ssStartRow">First used row (1-based); 0 if empty</param>
-		/// <param name="ssStartColumn">First used column; 0 if empty</param>
-		/// <param name="ssEndRow">Last used row; 0 if empty</param>
-		/// <param name="ssEndColumn">Last used column; 0 if empty</param>
-		/// <param name="ssAddress">A1-style range, e.g. A1:F20 (empty if no data)</param>
+		/// <param name="ssWorksheet">The worksheet to read.</param>
+		/// <param name="ssHasData">True when the worksheet has a used area, False when it has no cells.</param>
+		/// <param name="ssStartRow">1-based number of the first used row. 0 when the worksheet is empty.</param>
+		/// <param name="ssStartColumn">1-based number of the first used column (A = 1). 0 when the worksheet is empty.</param>
+		/// <param name="ssEndRow">1-based number of the last used row. 0 when the worksheet is empty.</param>
+		/// <param name="ssEndColumn">1-based number of the last used column (A = 1). 0 when the worksheet is empty.</param>
+		/// <param name="ssAddress">A1-style range of the used area, such as A1:F20. Empty when the worksheet is empty.</param>
 		void MssWorksheet_GetUsedRange(object ssWorksheet, out bool ssHasData, out int ssStartRow, out int ssStartColumn, out int ssEndRow, out int ssEndColumn, out string ssAddress);
 
 		/// <summary>
-		/// Writes many cells at once from a list of row/column/value records — the counterpart to Worksheet_ReadRange.
+		/// Writes each record of Cells to its cell and returns how many were written. Records with a Row or Column below 1 are skipped. The cells&apos; formatting is not changed.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssCells">Cells to write (Row, Column, Value)</param>
-		/// <param name="ssParseValues">When True, values that look like numbers/dates are written as typed values; when False, everything is written as text</param>
-		/// <param name="ssCellsWritten">Number of cells written</param>
+		/// <param name="ssWorksheet">The worksheet to write to.</param>
+		/// <param name="ssCells">The cells to write, each with a 1-based Row and Column and a Value as text. An empty list writes nothing.</param>
+		/// <param name="ssParseValues">True writes a value that reads as a number, boolean or date (invariant format) as that type, so 007 becomes 7. False writes every value as text.</param>
+		/// <param name="ssCellsWritten">Number of cells written, not counting skipped records.</param>
 		void MssWorksheet_WriteCells(object ssWorksheet, RLCellDataRecordList ssCells, bool ssParseValues, out int ssCellsWritten);
 
 		/// <summary>
-		/// Finds and replaces text across a range (or the whole used range), returning how many cells changed.
+		/// Replaces FindText with ReplaceText in the text cells of Range, or of the whole used range when all Range fields are 0. Numbers, dates and other non-text cells are skipped. Returns how many cells changed.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRange">Range to search; leave all fields 0 to search the whole used range</param>
-		/// <param name="ssFindText">Text to find</param>
-		/// <param name="ssReplaceText">Replacement text (empty removes the found text)</param>
-		/// <param name="ssMatchCase">Case-sensitive match</param>
-		/// <param name="ssMatchEntireCell">When True, only replace when the whole cell equals FindText</param>
-		/// <param name="ssReplacedCount">Number of cells changed</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRange">The range to search, with 1-based start and end rows and columns. All four 0 searches the whole used range.</param>
+		/// <param name="ssFindText">The text to find. Empty throws.</param>
+		/// <param name="ssReplaceText">The replacement text. Empty removes the text found.</param>
+		/// <param name="ssMatchCase">True matches case exactly. False ignores case.</param>
+		/// <param name="ssMatchEntireCell">True replaces only cells whose whole text equals FindText. False replaces every occurrence inside the text.</param>
+		/// <param name="ssReplacedCount">Number of cells changed, not of occurrences. 0 when nothing matched.</param>
 		void MssCells_Replace(object ssWorksheet, RCRangeRecord ssRange, string ssFindText, string ssReplaceText, bool ssMatchCase, bool ssMatchEntireCell, out int ssReplacedCount);
 
 		/// <summary>
-		/// Creates a pivot table from a source range, placing row/column/value/filter fields as specified. The pivot recalculates when the file is opened in Excel.
+		/// Creates a pivot table at Location from SourceRange of SourceWorksheet, putting each field of Fields on its axis. Throws if SourceWorksheet is in another workbook or a field name is not in the header row.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet where the pivot table is placed</param>
-		/// <param name="ssLocation">Top-left anchor cell in Worksheet, e.g. A1</param>
-		/// <param name="ssSourceWorksheet">The worksheet holding the source data (same workbook)</param>
-		/// <param name="ssSourceRange">Data range including the header row, e.g. A1:D100</param>
-		/// <param name="ssPivotTableName">Unique name for the pivot table</param>
-		/// <param name="ssFields">Fields to place on the pivot</param>
-		/// <param name="ssRowGrandTotals">Show grand totals for rows</param>
-		/// <param name="ssColumnGrandTotals">Show grand totals for columns</param>
+		/// <param name="ssWorksheet">The worksheet that receives the pivot table.</param>
+		/// <param name="ssLocation">Cell for the pivot table&apos;s top-left corner, such as A1. Required.</param>
+		/// <param name="ssSourceWorksheet">The worksheet with the source data, in the same workbook as Worksheet.</param>
+		/// <param name="ssSourceRange">Source data including the header row, such as A1:D100. Required.</param>
+		/// <param name="ssPivotTableName">Name of the pivot table.</param>
+		/// <param name="ssFields">One record per field: FieldName (a header of SourceRange), Axis (Row, Column, Data or Filter) and, for Data, Function such as Sum or Count (empty or unknown means Sum). An empty FieldName is skipped.</param>
+		/// <param name="ssRowGrandTotals">True shows grand totals for rows.</param>
+		/// <param name="ssColumnGrandTotals">True shows grand totals for columns.</param>
 		void MssWorksheet_AddPivotTable(object ssWorksheet, string ssLocation, object ssSourceWorksheet, string ssSourceRange, string ssPivotTableName, RLPivotFieldRecordList ssFields, bool ssRowGrandTotals, bool ssColumnGrandTotals);
 
 		/// <summary>
-		/// Saves the workbook as an AES-encrypted, password-protected .xlsx. The password is required to open the file in Excel.
+		/// Returns the workbook as an encrypted .xlsx that needs Password to open. Throws if Password is empty. The open workbook is not encrypted, so later saves are plain.
 		/// </summary>
 		/// <param name="ssWorkbook">The workbook to save.</param>
-		/// <param name="ssPassword">Password required to open the resulting file.</param>
-		/// <param name="ssBinaryData">The encrypted .xlsx file</param>
+		/// <param name="ssPassword">Password needed to open the file in Excel or with Workbook_Open. Must not be empty.</param>
+		/// <param name="ssBinaryData">The encrypted .xlsx file content.</param>
 		void MssWorkbook_SaveWithPassword(object ssWorkbook, string ssPassword, out byte[] ssBinaryData);
 
 		/// <summary>
-		/// Sorts the rows of a range by one or more columns. Cell values and formatting move together with their row.
+		/// Sorts the rows of Range by SortFields, moving values and formatting together. Throws if the rows to sort contain merged cells or formulas, or a sort column is outside Range.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with.</param>
-		/// <param name="ssRange">A1 range, e.g. A1:D100.</param>
-		/// <param name="ssHasHeader">Keeps the first row in place instead of sorting it into the data.</param>
-		/// <param name="ssSortFields">Applied in order (first field is the primary sort).</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssRange">The range to sort, such as A1:D100. Required.</param>
+		/// <param name="ssHasHeader">True keeps the first row of Range in place as a header and sorts the rows below it. False sorts every row.</param>
+		/// <param name="ssSortFields">The columns to sort by, most important first. Each has a Column, 1-based and counted from the left of Range, and Descending. At least one is required.</param>
 		void MssWorksheet_SortRange(object ssWorksheet, string ssRange, bool ssHasHeader, RLSortFieldRecordList ssSortFields);
 
 		/// <summary>
-		/// Sets how the worksheet is displayed on screen: gridlines, row and column headers, and zoom.
+		/// Sets how the worksheet looks on screen: gridlines, row and column headers, and zoom. All three are always written, so inputs left at their defaults reset that setting. Throws if ZoomScale is not from 10 to 400.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssShowGridLines">Show the cell gridlines. Turn off for report or dashboard sheets</param>
-		/// <param name="ssShowHeaders">Show the row numbers and column letters</param>
-		/// <param name="ssZoomScale">Zoom percentage, from 10 to 400</param>
+		/// <param name="ssWorksheet">The worksheet to change.</param>
+		/// <param name="ssShowGridLines">True shows the cell gridlines, False hides them.</param>
+		/// <param name="ssShowHeaders">True shows the row numbers and column letters, False hides them.</param>
+		/// <param name="ssZoomScale">Zoom percentage, from 10 to 400. A value outside this range throws.</param>
 		void MssWorksheet_SetView(object ssWorksheet, bool ssShowGridLines, bool ssShowHeaders, int ssZoomScale);
 
 		/// <summary>
-		/// Places an image, such as a company logo, in the worksheet&apos;s page header or footer. The image appears when the sheet is printed or in print preview. The image occupies the chosen section, so setting text in that same section with Worksheet_SetHeader or Worksheet_SetFooter afterwards replaces it — use different sections for text and image.
+		/// Places an image, such as a logo, in the left, centre or right section of the odd-page header or footer. Worksheet_SetHeader and Worksheet_SetFooter replace images, so call them first.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssImage">The image content (PNG or JPEG). PNG transparency is preserved</param>
-		/// <param name="ssInFooter">Places the image in the page footer instead of the header</param>
-		/// <param name="ssAlignment">Section of the header or footer to place the image in: Left, Center, or Right</param>
+		/// <param name="ssWorksheet">The worksheet to set up for printing.</param>
+		/// <param name="ssImage">The image: PNG, JPEG, GIF or BMP, up to 40 megapixels. Empty or other content throws.</param>
+		/// <param name="ssInFooter">True places the image in the footer, False in the header.</param>
+		/// <param name="ssAlignment">Section for the image: Left, Center or Right, in any case. Empty means Left; any other value throws.</param>
 		void MssWorksheet_AddHeaderFooterImage(object ssWorksheet, byte[] ssImage, bool ssInFooter, string ssAlignment);
 
 		/// <summary>
-		/// Get the visibility of a worksheet. Returns the same values that Worksheet_Hide_Show accepts, so the result can be passed back to it.
+		/// Returns whether a worksheet is visible, hidden or very hidden, with the same values as the Hidden input of Worksheet_Hide_Show.
 		/// </summary>
-		/// <param name="ssWorksheet">The worksheet to work with</param>
-		/// <param name="ssHidden">Visible = 0 - The worksheet is visible
-		/// Hidden = 1 - The worksheet is hidden but can be shown by the user via the user interface
-		/// VeryHidden = 2 - The worksheet is hidden and cannot be shown by the user via the user interface</param>
+		/// <param name="ssWorksheet">The worksheet to read.</param>
+		/// <param name="ssHidden">0 = visible, 1 = hidden (the user can show it again in Excel), 2 = very hidden (it can&apos;t be shown from Excel).</param>
 		void MssWorksheet_GetVisibility(object ssWorksheet, out int ssHidden);
 
 	} // IssAdvanced_Excel
