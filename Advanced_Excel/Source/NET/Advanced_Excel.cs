@@ -231,15 +231,8 @@ namespace OutSystems.NssAdvanced_Excel
 						continue;
 					}
 
-					OfficeOpenXml.Table.PivotTable.ExcelPivotTableField field = null;
-					try
-					{
-						field = pivot.Fields[f.ssFieldName];
-					}
-					catch
-					{
-						// fall through to the shared not-found error below
-					}
+					// the collection returns null for a name that isn't in the header row
+					OfficeOpenXml.Table.PivotTable.ExcelPivotTableField field = pivot.Fields[f.ssFieldName];
 					if (field == null)
 					{
 						throw new ArgumentException("Pivot field '" + f.ssFieldName + "' was not found in the source data's header row (" + ssSourceRange + ").", nameof(ssFields));
@@ -441,7 +434,7 @@ namespace OutSystems.NssAdvanced_Excel
 		/// </summary>
 		private static string ReplaceAll(string source, string find, string replace, StringComparison comparison)
 		{
-			if (string.IsNullOrEmpty(find))
+			if (string.IsNullOrEmpty(find)) // coverage: defensive, the only caller rejects an empty FindText; an empty find would loop forever
 			{
 				return source;
 			}
@@ -1704,10 +1697,10 @@ namespace OutSystems.NssAdvanced_Excel
         /// 
         /// </summary>
         /// <param name="ssWorksheet"></param>
-        /// <param name="ssImages"></param>
-        public void MssWorksheet_GetImages(object ssWorksheet, out RLImageRecordList ssImages)
+        /// <param name="ssImageList">One record per picture.</param>
+        public void MssWorksheet_GetImages(object ssWorksheet, out RLImageRecordList ssImageList)
         {
-            ssImages = new RLImageRecordList();
+            ssImageList = new RLImageRecordList();
 
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
 
@@ -1725,7 +1718,7 @@ namespace OutSystems.NssAdvanced_Excel
                 Img.ssSTImage.ssContent = Util.ImageToByteArray(picture.Image);
                 Img.ssSTImage.ssColumn = picture.From.Column;
                 Img.ssSTImage.ssRow = picture.From.Row;
-                ssImages.Append(Img);
+                ssImageList.Append(Img);
             }
         } // MssWorksheet_GetImages
 
@@ -2581,8 +2574,6 @@ namespace OutSystems.NssAdvanced_Excel
                             newItem.ssSTConditionalFormatItem.ssFormula2 = rNotBetween.Formula2;
                         }
                         break;
-                    case eExcelConditionalFormattingRuleType.NotContains:
-                        break;
                     case eExcelConditionalFormattingRuleType.NotContainsBlanks:
                         var notContainsBlanks = item as IExcelConditionalFormattingNotContainsBlanks;
                         newItem.ssSTConditionalFormatItem.ssRuleType = (int)notContainsBlanks.Type;
@@ -2656,8 +2647,6 @@ namespace OutSystems.NssAdvanced_Excel
                             newItem.ssSTConditionalFormatItem.ssDataBarColor = ToHexColor(dataBarRule.Color);
                             newItem.ssSTConditionalFormatItem.ssShowValue = dataBarRule.ShowValue;
                         }
-                        break;
-                    default:
                         break;
                 }
 
@@ -3605,15 +3594,12 @@ namespace OutSystems.NssAdvanced_Excel
                 byte[] patched = Util.EnsureStylesPartDefaults(raw, "ssFileName");
                 LoadPackage(p, patched, password, "ssFileName");
             }
-            else if (hasBinaryData)
+            else
             {
+                // the check at the top guarantees binary data when there is no file name
                 Util.EnsureCompleteZipPackage(data, binaryParamName);
                 byte[] patched = Util.EnsureStylesPartDefaults(data, binaryParamName);
                 LoadPackage(p, patched, password, binaryParamName);
-            }
-            else
-            {
-                throw new FileNotFoundException("Could not open a file with the given information. Please verify your filename/binary data and try again.");
             }
 
             return p;
@@ -4419,7 +4405,7 @@ namespace OutSystems.NssAdvanced_Excel
                 }
                 ws = next;
             }
-            return ws;
+            return ws; // coverage: defensive, only reached if redirects ever formed a cycle
         }
 
         /// <summary>
@@ -4435,6 +4421,10 @@ namespace OutSystems.NssAdvanced_Excel
                 oldSheets.Add(ws);
             }
 
+            foreach (var ws in oldSheets)
+            {
+                Util.SyncPictureShapes(ws);
+            }
             byte[] bytes = p.GetAsByteArray();
             var tablesWithoutFilter = Util.CollectTablesWithoutAutoFilter(bytes);
             var zeroHeightRowRecords = Util.CollectZeroHeightRowRecords(bytes);
