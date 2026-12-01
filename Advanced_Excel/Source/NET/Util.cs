@@ -355,6 +355,75 @@ namespace OutSystems.NssAdvanced_Excel
             WorkbookProtectionNode(wb).SetAttribute("workbookPassword", hash);
         }
 
+        private static readonly string[] SheetProtectionPasswordAttributes =
+        {
+            "password", "algorithmName", "hashValue", "saltValue", "spinCount"
+        };
+
+        private static System.Xml.XmlElement SheetProtectionNode(ExcelWorksheet ws)
+        {
+            System.Xml.XmlElement root = ws.WorksheetXml.DocumentElement;
+            foreach (System.Xml.XmlNode node in root.ChildNodes)
+            {
+                if (node.LocalName == "sheetProtection" && node.NamespaceURI == root.NamespaceURI)
+                {
+                    return (System.Xml.XmlElement)node;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Removes any existing sheetProtection element from ws and returns its password attributes
+        /// (legacy password hash or modern algorithmName/hashValue/saltValue/spinCount), or null
+        /// when the sheet had none.
+        /// </summary>
+        public static Dictionary<string, string> ClearSheetProtection(ExcelWorksheet ws)
+        {
+            System.Xml.XmlElement node = SheetProtectionNode(ws);
+            if (node == null)
+            {
+                return null;
+            }
+
+            Dictionary<string, string> kept = null;
+            foreach (string attr in SheetProtectionPasswordAttributes)
+            {
+                if (node.HasAttribute(attr))
+                {
+                    if (kept == null)
+                    {
+                        kept = new Dictionary<string, string>();
+                    }
+                    kept[attr] = node.GetAttribute(attr);
+                }
+            }
+
+            node.ParentNode.RemoveChild(node);
+            return kept;
+        }
+
+        /// <summary>
+        /// Puts back password attributes read with ClearSheetProtection. The sheetProtection element
+        /// must exist, which it does once IsProtected is set to true.
+        /// </summary>
+        public static void RestoreSheetPasswordAttributes(ExcelWorksheet ws, Dictionary<string, string> attributes)
+        {
+            if (attributes == null || attributes.Count == 0)
+            {
+                return;
+            }
+            System.Xml.XmlElement node = SheetProtectionNode(ws);
+            if (node == null)
+            {
+                return;
+            }
+            foreach (KeyValuePair<string, string> kv in attributes)
+            {
+                node.SetAttribute(kv.Key, kv.Value);
+            }
+        }
+
         public static byte[] ImageToByteArray(Image imageIn)
         {
             if (imageIn == null)
@@ -485,14 +554,38 @@ namespace OutSystems.NssAdvanced_Excel
             }
         }
 
+        /// <summary>
+        /// Converts a hex colour to a Color. Accepted: #RGB (each digit doubled, so #F00 is #FF0000),
+        /// #RRGGBB (opaque) and #AARRGGBB, with or without the #, in any case. Anything else
+        /// (another length, text that is not hex, a colour name, null) gives white instead of an error.
+        /// </summary>
         public static Color ConvertFromColorCode(string colorCode)
         {
             try
             {
-                string hex = colorCode.Replace("#", "");
-                int argb = unchecked((int)long.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+                string hex = colorCode.Replace("#", "").Trim();
 
-                if (hex.Length <= 6)
+                for (int i = 0; i < hex.Length; i++)
+                {
+                    if (!Uri.IsHexDigit(hex[i]))
+                    {
+                        return Color.White;
+                    }
+                }
+
+                if (hex.Length == 3)
+                {
+                    hex = new string(new char[] { hex[0], hex[0], hex[1], hex[1], hex[2], hex[2] });
+                }
+
+                if (hex.Length != 6 && hex.Length != 8)
+                {
+                    return Color.White;
+                }
+
+                int argb = unchecked((int)uint.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+
+                if (hex.Length == 6)
                 {
                     argb = unchecked((int)((uint)argb | 0xFF000000));
                 }
@@ -506,10 +599,154 @@ namespace OutSystems.NssAdvanced_Excel
             }
         }
 
+        private enum CompoundKind { Unknown, EncryptedOoxml, LegacyXls }
+
+        /// <summary>
+        /// Reads the stream names in the directory of an OLE compound file (signature already checked).
+        /// An encrypted OOXML package has the streams "EncryptionInfo" and "EncryptedPackage"; a legacy
+        /// .xls has "Workbook" (BIFF8) or "Book" (BIFF5). Anything that cannot be read with certainty
+        /// (damaged header, a sector outside the buffer, a loop, no known stream) is Unknown, and the
+        /// caller then behaves as it always did. Every read is checked against the buffer length.
+        /// </summary>
+        private static CompoundKind ClassifyCompoundFile(byte[] b)
+        {
+            try
+            {
+                if (b == null || b.Length < 512)
+                {
+                    return CompoundKind.Unknown;
+                }
+                int shift = b[0x1E] | (b[0x1F] << 8);
+                if (shift != 9 && shift != 12)
+                {
+                    return CompoundKind.Unknown;
+                }
+                int sectorSize = 1 << shift;
+                int entriesPerSector = sectorSize / 4;
+                long headerSize = sectorSize;       // the header occupies the first sector (512 or 4096 bytes)
+                if (b.Length < headerSize)
+                {
+                    return CompoundKind.Unknown;
+                }
+
+                uint fatCount = ReadUInt32(b, 0x2C);
+                uint dirStart = ReadUInt32(b, 0x30);
+                uint difatStart = ReadUInt32(b, 0x44);
+                uint difatCount = ReadUInt32(b, 0x48);
+                long maxSectors = (b.Length - headerSize) / sectorSize;
+                if (fatCount == 0 || fatCount > maxSectors || difatCount > maxSectors)
+                {
+                    return CompoundKind.Unknown;
+                }
+
+                // locations of the FAT sectors: the first 109 are in the header, the rest in the DIFAT chain
+                List<uint> fat = new List<uint>();
+                for (int i = 0; i < 109 && fat.Count < fatCount; i++)
+                {
+                    fat.Add(ReadUInt32(b, 0x4C + 4 * i));
+                }
+                uint difat = difatStart;
+                for (uint d = 0; d < difatCount && fat.Count < fatCount; d++)
+                {
+                    long offset = SectorOffset(difat, sectorSize, b.Length);
+                    if (offset < 0)
+                    {
+                        return CompoundKind.Unknown;
+                    }
+                    for (int i = 0; i < entriesPerSector - 1 && fat.Count < fatCount; i++)
+                    {
+                        fat.Add(ReadUInt32(b, (int)offset + 4 * i));
+                    }
+                    difat = ReadUInt32(b, (int)offset + 4 * (entriesPerSector - 1));
+                }
+                if (fat.Count < fatCount)
+                {
+                    return CompoundKind.Unknown;
+                }
+
+                bool encryptionInfo = false, encryptedPackage = false, workbook = false, otherOffice = false;
+                uint sector = dirStart;
+                for (long hops = 0; hops <= maxSectors; hops++)
+                {
+                    long offset = SectorOffset(sector, sectorSize, b.Length);
+                    if (offset < 0)
+                    {
+                        // end of the chain, or a sector outside the buffer
+                        break;
+                    }
+                    for (int entry = 0; entry < sectorSize / 128; entry++)
+                    {
+                        int e = (int)offset + entry * 128;
+                        int nameBytes = b[e + 0x40] | (b[e + 0x41] << 8);
+                        byte type = b[e + 0x42];
+                        if (type != 2 || nameBytes < 4 || nameBytes > 64 || (nameBytes & 1) != 0)
+                        {
+                            continue;
+                        }
+                        string name = System.Text.Encoding.Unicode.GetString(b, e, nameBytes - 2);
+                        // stream names compare without case, as the compound-file format specifies
+                        if (string.Equals(name, "EncryptionInfo", StringComparison.OrdinalIgnoreCase)) encryptionInfo = true;
+                        else if (string.Equals(name, "EncryptedPackage", StringComparison.OrdinalIgnoreCase)) encryptedPackage = true;
+                        else if (string.Equals(name, "Workbook", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "Book", StringComparison.OrdinalIgnoreCase)) workbook = true;
+                        else if (string.Equals(name, "WordDocument", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "PowerPoint Document", StringComparison.OrdinalIgnoreCase)) otherOffice = true;
+                    }
+
+                    // next sector of the directory chain, from the FAT
+                    uint fatIndex = sector / (uint)entriesPerSector;
+                    if (fatIndex >= fat.Count)
+                    {
+                        return CompoundKind.Unknown;
+                    }
+                    long fatOffset = SectorOffset(fat[(int)fatIndex], sectorSize, b.Length);
+                    if (fatOffset < 0)
+                    {
+                        return CompoundKind.Unknown;
+                    }
+                    sector = ReadUInt32(b, (int)fatOffset + 4 * (int)(sector % (uint)entriesPerSector));
+                    if (sector >= 0xFFFFFFFA)
+                    {
+                        break;      // end of chain (or a special marker)
+                    }
+                    if (hops == maxSectors)
+                    {
+                        return CompoundKind.Unknown;    // a chain longer than the file: a loop
+                    }
+                }
+
+                if (encryptionInfo || encryptedPackage)
+                {
+                    return CompoundKind.EncryptedOoxml;
+                }
+                // a Word or PowerPoint file can hold an embedded Workbook stream: that is not an .xls
+                return workbook && !otherOffice ? CompoundKind.LegacyXls : CompoundKind.Unknown;
+            }
+            catch (Exception)
+            {
+                return CompoundKind.Unknown;
+            }
+        }
+
+        /// <summary>The byte offset of a compound-file sector, or -1 when the sector is a marker or does not fit inside the buffer.</summary>
+        private static long SectorOffset(uint sector, int sectorSize, int length)
+        {
+            if (sector >= 0xFFFFFFFA)
+            {
+                return -1;
+            }
+            long offset = ((long)sector + 1) * sectorSize;
+            return offset + sectorSize <= length ? offset : -1;
+        }
+
+        private static uint ReadUInt32(byte[] b, int offset)
+        {
+            return (uint)(b[offset] | (b[offset + 1] << 8) | (b[offset + 2] << 16) | (b[offset + 3] << 24));
+        }
+
         /// <summary>
         /// When the input starts with the zip signature PK (0x50 0x4B), verify that the archive
         /// is a complete zip package by reading its central directory and streaming every entry to
-        /// the end. Non-zip inputs (such as encrypted OLE compound workbooks) are untouched.
+        /// the end. An old .xls compound file is rejected with a message saying only .xlsx is supported;
+        /// other non-zip inputs (such as encrypted OLE compound workbooks) are untouched.
         /// Archives with more than <see cref="MaxZipEntries"/> entries, or that unpack to more than
         /// <see cref="MaxUncompressedBytes"/>, are rejected before EPPlus parses them.
         /// Residual risk (accepted): an encrypted workbook is an OLE compound document, not a zip,
@@ -529,6 +766,11 @@ namespace OutSystems.NssAdvanced_Excel
                     && bytes[4] == 0xA1 && bytes[5] == 0xB1 && bytes[6] == 0x1A && bytes[7] == 0xE1;
                 if (compoundFile)
                 {
+                    // An old .xls is a compound file too; tell it apart from an encrypted .xlsx by its directory.
+                    if (ClassifyCompoundFile(bytes) == CompoundKind.LegacyXls)
+                    {
+                        throw new ArgumentException("The file is an old .xls workbook. Only .xlsx is supported.", paramName);
+                    }
                     return;
                 }
                 throw new ArgumentException("The file is not an .xlsx workbook.", paramName);
@@ -1401,6 +1643,12 @@ namespace OutSystems.NssAdvanced_Excel
             if (!string.IsNullOrEmpty(ssStyle.ssSTConditionalFormatStyle.ssFill.ssSTFillStyle.ssPatternColor))
             {
                 style.Fill.PatternColor.Color = ConvertFromColorCode(ssStyle.ssSTConditionalFormatStyle.ssFill.ssSTFillStyle.ssPatternColor);
+            }
+
+            // As for cell formats: a background colour with no pattern shows as a solid fill. An explicit pattern is kept.
+            if (patternType == ExcelFillStyle.None && !string.IsNullOrEmpty(ssStyle.ssSTConditionalFormatStyle.ssFill.ssSTFillStyle.ssBackgroundColor))
+            {
+                patternType = ExcelFillStyle.Solid;
             }
 
             style.Fill.PatternType = patternType;

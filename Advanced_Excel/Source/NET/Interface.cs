@@ -8,7 +8,7 @@ namespace OutSystems.NssAdvanced_Excel {
 	public interface IssAdvanced_Excel {
 
 		/// <summary>
-		/// Opens an .xlsx from a local path, an http(s) URL or Binary_Data. FileName is used when both are given. Throws for a file over 100 MB, a damaged file, or a missing or wrong Password.
+		/// Opens an .xlsx from a local path, an http(s) URL or Binary_Data. FileName is used when both are given. Throws for a file over 100 MB, a damaged file, an old .xls file (only .xlsx is supported), or a missing or wrong Password.
 		/// </summary>
 		/// <param name="ssFileName">Local path or http(s) URL of the .xlsx file; empty uses Binary_Data. URLs on local or private networks and files on network shares are not allowed.</param>
 		/// <param name="ssBinary_Data">Content of the .xlsx file. Only used when FileName is empty; pass NullBinary() when opening by FileName.</param>
@@ -74,15 +74,15 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssCell_Read(object ssWorksheet, string ssCellName, int ssCellRow, int ssCellColumn, out string ssCellValue, bool ssReadText);
 
 		/// <summary>
-		/// Applies the protection settings in ProtectionOptions to the worksheet and sets its password when one is given. The sheet is protected only when ProtectionOptions.IsProtected is True; a password alone does not protect it.
+		/// Applies the protection settings in ProtectionOptions to the worksheet and sets its password when one is given. The sheet is protected only when ProtectionOptions.IsProtected is True; a password alone does not protect it. A sheet that is already protected stays protected, with the new settings. IsProtected False removes the protection and the sheet password.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to protect or unprotect.</param>
-		/// <param name="ssPassword">Password for the worksheet. When empty, ProtectionOptions.Password is used; when both are empty the password is not changed.</param>
-		/// <param name="ssProtectionOptions">Whether the sheet is protected and what users may still do on it. Every Allow flag is written as given, so False turns off a flag that was on.</param>
+		/// <param name="ssPassword">Password for the worksheet. When empty or blank, ProtectionOptions.Password is used; when both are empty the password is not changed. Ignored when IsProtected is False.</param>
+		/// <param name="ssProtectionOptions">Whether the sheet is protected and what users may still do on it. When IsProtected is True, every Allow flag is written as given, so False turns off a flag that was on.</param>
 		void MssWorksheet_Protect(object ssWorksheet, string ssPassword, RCProtectionRecord ssProtectionOptions);
 
 		/// <summary>
-		/// Writes one value to a cell, given by CellName or by CellRow and CellColumn (these win when both are set), converted by CellType. Replaces any formula in the cell. Applies CellFormat unless PreserveFormat is True.
+		/// Writes one value to a cell, given by CellName or by CellRow and CellColumn (these win when both are set), converted by CellType. Replaces any formula in the cell. Applies CellFormat unless PreserveFormat is True. If CellValue cannot be converted to CellType, the action fails and the cell, including its formula and format, is left unchanged.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to write to.</param>
 		/// <param name="ssCellName">Cell address such as A4. Used when CellRow and CellColumn are not both set.</param>
@@ -136,7 +136,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorkBook_AddSheet(object ssWorkbook, string ssWorksheetName, object ssWorksheet, int ssIndexWhereToAdd);
 
 		/// <summary>
-		/// Deletes a worksheet, found by its 1-based IndexToDelete or by NameToDelete. When IndexToDelete is above 0 it is used and the name is ignored. Throws if both are empty or the index does not exist.
+		/// Deletes a worksheet, found by its 1-based IndexToDelete or by NameToDelete. When IndexToDelete is above 0 it is used and the name is ignored. Throws if both are empty, the worksheet does not exist, or deleting it would leave the workbook with no visible worksheet.
 		/// </summary>
 		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
 		/// <param name="ssIndexToDelete">1-based position of the worksheet. 0 deletes by NameToDelete instead. A negative number, or one above the number of worksheets, throws.</param>
@@ -229,7 +229,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorksheet_Hide_Show(object ssWorksheet, int ssHidden);
 
 		/// <summary>
-		/// Adds a conditional formatting rule to the worksheet, keeping the existing ones. It applies to Address.Address, or to the cell at Address.Row and Address.Column when that is empty. RuleType NotContains is not supported (use NotContainsText); an unknown RuleType throws.
+		/// Adds a conditional formatting rule to the worksheet, keeping the existing ones. It applies to Address.Address, or to the cell at Address.Row and Address.Column when that is empty. RuleType NotContains is not supported (use NotContainsText); an unknown RuleType throws. A rule style with a BackgroundColor and no PatternType shows as a solid fill.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to change.</param>
 		/// <param name="ssConditionalFormatRecord">The rule. RuleType picks the kind; Formula holds the value or text, and Formula2 the upper bound for Between and NotBetween. Colour scale, icon set and data bar fields apply only to those rule types.</param>
@@ -280,7 +280,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssComment_Delete(object ssWorksheet, RCRangeRecord ssRange);
 
 		/// <summary>
-		/// Adds a comment (note) with Text and Author to the cell at a 1-based RowNumber and ColumnNumber.
+		/// Adds a comment (note) with Text and Author to the cell at a 1-based RowNumber and ColumnNumber. If the cell already has a comment, the new comment replaces it.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet that holds the cell.</param>
 		/// <param name="ssRowNumber">1-based row of the cell.</param>
@@ -446,14 +446,14 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorksheet_SelectByName(object ssWorkbook, string ssWorksheetName, out object ssWorksheet);
 
 		/// <summary>
-		/// Deletes the worksheet with the given name. Use Worksheet_DeleteByIndex to delete by position.
+		/// Deletes the worksheet with the given name. Use Worksheet_DeleteByIndex to delete by position. Throws if no worksheet has that name, or if deleting it would leave the workbook with no visible worksheet.
 		/// </summary>
 		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
 		/// <param name="ssNameToDelete">Name of the worksheet to delete.</param>
 		void MssWorksheet_DeleteByName(object ssWorkbook, string ssNameToDelete);
 
 		/// <summary>
-		/// Deletes the worksheet at the given 1-based position. Throws if IndexToDelete is below 1 or above the number of worksheets.
+		/// Deletes the worksheet at the given 1-based position. Throws if IndexToDelete is below 1 or above the number of worksheets, or if deleting the sheet would leave the workbook with no visible worksheet.
 		/// </summary>
 		/// <param name="ssWorkbook">The workbook that holds the worksheet.</param>
 		/// <param name="ssIndexToDelete">1-based position of the worksheet to delete. 0, a negative number or a number above the number of worksheets throws.</param>
@@ -483,7 +483,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorksheet_AddName(object ssWorksheet, string ssName, object ssDataSet, int ssRowStart, int ssColumnStart);
 
 		/// <summary>
-		/// Opens an .xlsx from binary data, with the same checks and limits as Workbook_Open. Throws for empty or damaged data, or a missing or wrong Password.
+		/// Opens an .xlsx from binary data, with the same checks and limits as Workbook_Open. Throws for empty or damaged data, an old .xls file (only .xlsx is supported), or a missing or wrong Password.
 		/// </summary>
 		/// <param name="ssBinaryData">Content of the .xlsx file. Empty data throws.</param>
 		/// <param name="ssPassword">Password of an encrypted workbook, such as one from Workbook_SaveWithPassword. Leave empty for a normal file.</param>
@@ -507,7 +507,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssRow_SetHeight(object ssWorksheet, int ssRowNumber, decimal ssDesiredHeight);
 
 		/// <summary>
-		/// Writes one value to the cell at a 1-based Row and Column, converted by CellType. Replaces any formula and keeps the cell&apos;s formatting, except that CellType text formats the cell as text.
+		/// Writes one value to the cell at a 1-based Row and Column, converted by CellType. Replaces any formula and keeps the cell&apos;s formatting, except that CellType text formats the cell as text. If CellValue cannot be converted to CellType, the action fails and the cell is left unchanged.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to write to.</param>
 		/// <param name="ssRow">1-based row number, from 1 to 1048576.</param>
@@ -517,7 +517,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssCell_WriteByIndex(object ssWorksheet, int ssRow, int ssColumn, string ssCellValue, string ssCellType);
 
 		/// <summary>
-		/// Writes one value to the cell at a 1-based Row and Column, converted by CellType, and applies CellFormat. Replaces any formula. An invalid alignment or border style in CellFormat throws before anything changes.
+		/// Writes one value to the cell at a 1-based Row and Column, converted by CellType, and applies CellFormat. Replaces any formula. An invalid alignment or border style in CellFormat throws before anything changes. If CellValue cannot be converted to CellType, the action fails and the cell, including its formula and format, is left unchanged.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to write to.</param>
 		/// <param name="ssRow">1-based row number, from 1 to 1048576.</param>
@@ -528,7 +528,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssCell_WriteByIndexWithFormat(object ssWorksheet, int ssRow, int ssColumn, string ssCellValue, string ssCellType, RCCellFormatRecord ssCellFormat);
 
 		/// <summary>
-		/// Writes one value to the cell with the given address, such as A4, converted by CellType. Replaces any formula and keeps the cell&apos;s formatting, except that CellType text formats the cell as text.
+		/// Writes one value to the cell with the given address, such as A4, converted by CellType. Replaces any formula and keeps the cell&apos;s formatting, except that CellType text formats the cell as text. If CellValue cannot be converted to CellType, the action fails and the cell is left unchanged.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to write to.</param>
 		/// <param name="ssCellName">Cell address such as A4. An address beyond XFD1048576 throws.</param>
@@ -537,7 +537,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssCell_WriteByName(object ssWorksheet, string ssCellName, string ssCellValue, string ssCellType);
 
 		/// <summary>
-		/// Writes one value to the cell with the given address, such as A4, converted by CellType, and applies CellFormat. Replaces any formula. An invalid alignment or border style in CellFormat throws before anything changes.
+		/// Writes one value to the cell with the given address, such as A4, converted by CellType, and applies CellFormat. Replaces any formula. An invalid alignment or border style in CellFormat throws before anything changes. If CellValue cannot be converted to CellType, the action fails and the cell, including its formula and format, is left unchanged.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to write to.</param>
 		/// <param name="ssCellName">Cell address such as A4. An address beyond XFD1048576 throws.</param>
@@ -613,10 +613,10 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorksheet_SetActive(object ssWorkbook, string ssWorksheetName, int ssWorksheetIndex);
 
 		/// <summary>
-		/// Adds a drop-down list to CellRange, with the items of ItemsList or, when ItemsAddress is set, the values in those cells. Throws when there are no items, or the ItemsList items are over 255 characters in total.
+		/// Adds a drop-down list to CellRange, with the items of ItemsList or, when ItemsAddress is set, the values in those cells. Throws when there are no items, or the ItemsList items joined with commas are over 253 characters.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to change.</param>
-		/// <param name="ssItemsList">The items to offer, from each record&apos;s ItemText; at most 255 characters in total. Ignored when ItemsAddress is set.</param>
+		/// <param name="ssItemsList">The items to offer, from each record&apos;s ItemText; at most 253 characters in total when joined with commas. Ignored when ItemsAddress is set.</param>
 		/// <param name="ssItemsAddress">Cells that hold the items, such as =B10:B20 or =Sheet2!$C$1:$C$1000. When set, ItemsList is ignored. The address is not checked.</param>
 		/// <param name="ssCellRange">Cells that get the drop-down, such as B2:B100 or B:B. An empty or invalid address throws.</param>
 		/// <param name="ssTitleMessage">Title of the message shown when one of the cells is selected.</param>
@@ -775,7 +775,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssCell_GetFillColorByName(object ssWorksheet, string ssCellName, out string ssFillColor);
 
 		/// <summary>
-		/// Freezes the rows above Row and the columns left of Column, replacing any earlier freeze. Row 2, Column 1 freezes the first row; Row 1, Column 2 the first column; Row 1, Column 1 removes the freeze.
+		/// Freezes the rows above Row and the columns left of Column, replacing any earlier freeze. Row 2, Column 1 freezes the first row; Row 1, Column 2 the first column; Row 1, Column 1 removes the freeze. Row must be 1 to 1048576 and Column 1 to 16384; other values throw and the sheet is not changed.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to change.</param>
 		/// <param name="ssRow">1-based first row that scrolls; the rows above it are frozen. 1 freezes no rows.</param>
@@ -878,10 +878,10 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorksheet_SetMargins(object ssWorksheet, decimal ssTop, decimal ssBottom, decimal ssLeft, decimal ssRight, decimal ssHeader, decimal ssFooter);
 
 		/// <summary>
-		/// Turns Range into an Excel table with a built-in style. With ShowTotal a totals row is added below Range. Throws if Range has several areas or overlaps another table, or TableName is invalid or already used.
+		/// Turns Range into an Excel table with a built-in style. With ShowTotal a totals row is added below Range. Throws if Range has several areas or overlaps another table, a header repeats another one, or TableName is invalid or already used.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet that holds the range.</param>
-		/// <param name="ssRange">One rectangular range including the header row, such as A1:D20, without the totals row.</param>
+		/// <param name="ssRange">One rectangular range including the header row, such as A1:D20, without the totals row. With ShowHeader True, the header texts must differ (ignoring case); empty header cells are named Column1, Column2 and so on.</param>
 		/// <param name="ssTableName">Name of the table, unique in the workbook.</param>
 		/// <param name="ssTableStyle">Built-in style name, in any case, such as None, Light1, Medium9 or Dark1. Empty or unknown means Medium2.</param>
 		/// <param name="ssShowHeader">True shows the header row. False hides it, and the filter buttons with it.</param>
@@ -902,15 +902,15 @@ namespace OutSystems.NssAdvanced_Excel {
 		/// Sets the colour of the worksheet&apos;s tab. A value that is not a valid hex colour does not throw: the tab becomes white.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to change.</param>
-		/// <param name="ssHexColor">Hex colour such as #FF0000; the # is optional. Text that is not valid hex gives white.</param>
+		/// <param name="ssHexColor">Hex colour: #RGB (such as #F00), #RRGGBB or #AARRGGBB. The # is optional and the case does not matter. Any other text gives white.</param>
 		void MssWorksheet_SetTabColor(object ssWorksheet, string ssHexColor);
 
 		/// <summary>
-		/// Adds a data validation rule to CellRange. ValidationType is Integer, Decimal, DateTime, TextLength or Custom (a formula); for a list use Worksheet_AddDropdown. Any other type throws.
+		/// Adds a data validation rule to CellRange. ValidationType is Integer, Decimal, DateTime, TextLength or Custom (a formula); for a list use Worksheet_AddDropdown. Throws, before anything changes, for an invalid type, an unknown Operator, or a missing or unconvertible bound (Formula2 is needed for between and notBetween).
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to change.</param>
 		/// <param name="ssCellRange">Cells the rule applies to, such as B2:B100. An empty or invalid address throws.</param>
-		/// <param name="ssValidation">The rule: ValidationType, Operator, Formula1 and Formula2 (the bounds, in invariant format), AllowBlank, ErrorStyle and the error and prompt texts. Empty texts are left unset.</param>
+		/// <param name="ssValidation">The rule: ValidationType, Operator (empty means between; ignored for Custom), Formula1 and Formula2 (the bounds, in invariant format; Formula2 is required for between and notBetween), AllowBlank, ErrorStyle and the error and prompt texts. Empty texts are left unset.</param>
 		void MssWorksheet_AddDataValidation(object ssWorksheet, string ssCellRange, RCDataValidationRecord ssValidation);
 
 		/// <summary>
@@ -953,7 +953,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorksheet_WriteCells(object ssWorksheet, RLCellDataRecordList ssCells, bool ssParseValues, out int ssCellsWritten);
 
 		/// <summary>
-		/// Replaces FindText with ReplaceText in the text cells of Range, or of the whole used range when all Range fields are 0. Numbers, dates and other non-text cells are skipped. Returns how many cells changed.
+		/// Replaces FindText with ReplaceText in the text cells of Range, or of the whole used range when all Range fields are 0. Numbers, dates, other non-text cells and cells with a formula are skipped, even a formula that shows text. Returns how many cells changed.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to change.</param>
 		/// <param name="ssRange">The range to search, with 1-based start and end rows and columns. All four 0 searches the whole used range.</param>
@@ -1004,7 +1004,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorksheet_SetView(object ssWorksheet, bool ssShowGridLines, bool ssShowHeaders, int ssZoomScale);
 
 		/// <summary>
-		/// Places an image, such as a logo, in the left, centre or right section of the odd-page header or footer. Worksheet_SetHeader and Worksheet_SetFooter replace images, so call them first.
+		/// Places an image, such as a logo, in the left, centre or right section of the page header or footer. When odd and even pages have their own header and footer, as after Worksheet_SetHeader or Worksheet_SetFooter, the image goes on both. Those two actions replace images, so call them first; an image added before them stays on odd pages only.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to set up for printing.</param>
 		/// <param name="ssImage">The image: PNG, JPEG, GIF or BMP, up to 40 megapixels. Empty or other content throws.</param>
