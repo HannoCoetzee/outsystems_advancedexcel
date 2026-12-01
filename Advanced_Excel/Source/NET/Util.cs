@@ -116,6 +116,79 @@ namespace OutSystems.NssAdvanced_Excel
         }
 
         /// <summary>
+        /// Writes each picture's position and size into its shape (a:xfrm off/ext, in EMU), taken from the
+        /// cells it is anchored to. EPPlus 4.5 leaves them at 0 and relies on the anchors alone. Excel for
+        /// Windows reads the anchors, but Excel for iOS and Mac, Numbers and Quick Look place and size a
+        /// picture from the shape, so they showed nothing. Run just before saving, so later column and row
+        /// size changes are included.
+        /// </summary>
+        public static void SyncPictureShapes(ExcelWorksheet ws)
+        {
+            if (ws.Drawings.Count == 0)
+            {
+                return;
+            }
+            System.Xml.XmlDocument doc = ws.Drawings.DrawingXml;
+            var ns = new System.Xml.XmlNamespaceManager(doc.NameTable);
+            ns.AddNamespace("xdr", "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing");
+            ns.AddNamespace("a", "http://schemas.openxmlformats.org/drawingml/2006/main");
+            foreach (System.Xml.XmlNode anchor in doc.SelectNodes("/xdr:wsDr/xdr:twoCellAnchor[xdr:pic]", ns))
+            {
+                var off = anchor.SelectSingleNode("xdr:pic/xdr:spPr/a:xfrm/a:off", ns) as System.Xml.XmlElement;
+                var ext = anchor.SelectSingleNode("xdr:pic/xdr:spPr/a:xfrm/a:ext", ns) as System.Xml.XmlElement;
+                System.Xml.XmlNode from = anchor.SelectSingleNode("xdr:from", ns), to = anchor.SelectSingleNode("xdr:to", ns);
+                if (off == null || ext == null || from == null || to == null) // coverage: defensive, EPPlus always writes them
+                {
+                    continue;
+                }
+                long x = ColumnLeftEmu(ws, AnchorPart(from, "xdr:col", ns)) + AnchorPart(from, "xdr:colOff", ns);
+                long y = RowTopEmu(ws, AnchorPart(from, "xdr:row", ns)) + AnchorPart(from, "xdr:rowOff", ns);
+                long x2 = ColumnLeftEmu(ws, AnchorPart(to, "xdr:col", ns)) + AnchorPart(to, "xdr:colOff", ns);
+                long y2 = RowTopEmu(ws, AnchorPart(to, "xdr:row", ns)) + AnchorPart(to, "xdr:rowOff", ns);
+                off.SetAttribute("x", x.ToString(CultureInfo.InvariantCulture));
+                off.SetAttribute("y", y.ToString(CultureInfo.InvariantCulture));
+                ext.SetAttribute("cx", Math.Max(0, x2 - x).ToString(CultureInfo.InvariantCulture));
+                ext.SetAttribute("cy", Math.Max(0, y2 - y).ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static int AnchorPart(System.Xml.XmlNode marker, string name, System.Xml.XmlNamespaceManager ns)
+        {
+            var node = marker.SelectSingleNode(name, ns);
+            int value;
+            return node != null && int.TryParse(node.InnerText, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) ? value : 0;
+        }
+
+        private const long EmuPerPixel = 9525;
+        private const long EmuPerPoint = 12700;
+
+        /// <summary>Left edge of a 0-based column, in EMU: the widths of the columns before it, as Excel
+        /// turns a width in characters into pixels (Calibri 11, 7 pixels per character).</summary>
+        private static long ColumnLeftEmu(ExcelWorksheet ws, int column)
+        {
+            long pixels = 0;
+            for (int c = 1; c <= column; c++)
+            {
+                var col = ws.Column(c);
+                double width = col.Hidden ? 0 : col.Width;
+                pixels += (long)Math.Truncate((256 * width + Math.Truncate(128.0 / 7)) / 256 * 7);
+            }
+            return pixels * EmuPerPixel;
+        }
+
+        /// <summary>Top edge of a 0-based row, in EMU: the heights of the rows before it.</summary>
+        private static long RowTopEmu(ExcelWorksheet ws, int row)
+        {
+            double points = 0;
+            for (int r = 1; r <= row; r++)
+            {
+                var excelRow = ws.Row(r);
+                points += excelRow.Hidden ? 0 : excelRow.Height;
+            }
+            return (long)Math.Round(points * EmuPerPoint);
+        }
+
+        /// <summary>
         /// An image for EPPlus to keep, from untrusted picture bytes. Only the picture header is read,
         /// so a corrupt or oversized picture is rejected before its pixels are decoded. Accepts PNG,
         /// JPEG, GIF and BMP up to 40 megapixels; anything else throws ArgumentException(paramName).
@@ -300,7 +373,7 @@ namespace OutSystems.NssAdvanced_Excel
                         format = raw;
                     }
                 }
-                catch
+                catch // coverage: defensive, RawFormat of a valid image does not throw
                 {
                 }
 
@@ -308,14 +381,14 @@ namespace OutSystems.NssAdvanced_Excel
                 {
                     imageIn.Save(ms, format);
                 }
-                catch
+                catch // coverage: defensive, EPPlus can only load images it can re-encode in their own format; reachable on Windows GDI+ only
                 {
                     try
                     {
                         ms.SetLength(0);
                         imageIn.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
                     }
-                    catch
+                    catch // coverage: defensive, saving as PNG failed too
                     {
                         return new byte[0];
                     }
@@ -357,12 +430,29 @@ namespace OutSystems.NssAdvanced_Excel
             return dt;
         }
 
+        /// <summary>
+        /// The object whose fields are the columns of one list item. A record (an entity or aggregate
+        /// row, a List of a Record) wraps its structure in its first field; in OutSystems 11 a List of
+        /// a Structure holds the structures themselves.
+        /// </summary>
+        internal static object RowSource(object item)
+        {
+            string typeName = item.GetType().Name;
+            if (typeName.StartsWith("RC", StringComparison.Ordinal) && typeName.EndsWith("Record", StringComparison.Ordinal))
+            {
+                FieldInfo[] fields = item.GetType().GetFields();
+                if (fields.Length > 0)
+                {
+                    return fields[0].GetValue(item);
+                }
+            }
+            return item;
+        }
+
         public static DataTable ConvertObjectToDataTableSchema(Object o)
         {
             DataTable dt = new DataTable();
-            // get all fields for given row 
-            FieldInfo fieldInfo = o.GetType().GetFields()[0];
-            foreach (FieldInfo field in fieldInfo.GetValue(o).GetType().GetFields()) // columns/fields            
+            foreach (FieldInfo field in RowSource(o).GetType().GetFields()) // columns/fields
             {
                 DataColumn dc = new DataColumn(field.Name);
                 dc.DataType = field.FieldType;
@@ -376,20 +466,20 @@ namespace OutSystems.NssAdvanced_Excel
             foreach (Object o in arrayList)
             {
                 DataRow dr = dt.NewRow();
-                FieldInfo fieldInfo = o.GetType().GetFields()[0];
+                object row = RowSource(o);
 
                 DateTime nullDate = new DateTime(1901, 01, 01);
                 DateTime d = DateTime.MinValue;
 
-                foreach (FieldInfo field in fieldInfo.GetValue(o).GetType().GetFields()) // columns/fields                
+                foreach (FieldInfo field in row.GetType().GetFields()) // columns/fields
                 {
                     if (field.FieldType == typeof(System.DateTime))
                     {
-                        d = Convert.ToDateTime(field.GetValue(fieldInfo.GetValue(o)));
-                        if (d.CompareTo(nullDate) >= 1) dr[field.Name] = field.GetValue(fieldInfo.GetValue(o));
+                        d = Convert.ToDateTime(field.GetValue(row));
+                        if (d.CompareTo(nullDate) >= 1) dr[field.Name] = field.GetValue(row);
                     }
                     else
-                        dr[field.Name] = field.GetValue(fieldInfo.GetValue(o));
+                        dr[field.Name] = field.GetValue(row);
                 }
                 dt.Rows.Add(dr);
             }
@@ -427,9 +517,21 @@ namespace OutSystems.NssAdvanced_Excel
         /// </summary>
         internal static void EnsureCompleteZipPackage(byte[] bytes, string paramName)
         {
-            if (bytes == null || bytes.Length < 2 || bytes[0] != 0x50 || bytes[1] != 0x4B)
+            if (bytes == null || bytes.Length == 0)
             {
                 return;
+            }
+            if (bytes.Length < 2 || bytes[0] != 0x50 || bytes[1] != 0x4B)
+            {
+                // An encrypted workbook is an OLE compound file (D0 CF 11 E0 A1 B1 1A E1); EPPlus decrypts it.
+                // Anything else is not a workbook, and EPPlus would answer with a message about passwords.
+                bool compoundFile = bytes.Length >= 8 && bytes[0] == 0xD0 && bytes[1] == 0xCF && bytes[2] == 0x11 && bytes[3] == 0xE0
+                    && bytes[4] == 0xA1 && bytes[5] == 0xB1 && bytes[6] == 0x1A && bytes[7] == 0xE1;
+                if (compoundFile)
+                {
+                    return;
+                }
+                throw new ArgumentException("The file is not an .xlsx workbook.", paramName);
             }
 
             try
@@ -1082,29 +1184,12 @@ namespace OutSystems.NssAdvanced_Excel
         /// </summary>
         private static bool WorksheetUsesZeroHeight(ExcelWorksheet ws)
         {
-            try
-            {
-                var xml = ws.WorksheetXml;
-                if (xml == null || xml.DocumentElement == null)
-                {
-                    return false;
-                }
-
-                var nsmgr = new System.Xml.XmlNamespaceManager(xml.NameTable);
-                nsmgr.AddNamespace("d", xml.DocumentElement.NamespaceURI);
-                var node = xml.SelectSingleNode("//d:sheetFormatPr", nsmgr) as System.Xml.XmlElement;
-                if (node == null)
-                {
-                    return false;
-                }
-
-                string z = node.GetAttribute("zeroHeight");
-                return z == "1" || string.Equals(z, "true", System.StringComparison.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                return false;
-            }
+            var xml = ws.WorksheetXml;
+            var nsmgr = new System.Xml.XmlNamespaceManager(xml.NameTable);
+            nsmgr.AddNamespace("d", xml.DocumentElement.NamespaceURI);
+            var node = xml.SelectSingleNode("//d:sheetFormatPr", nsmgr) as System.Xml.XmlElement;
+            string z = node == null ? "" : node.GetAttribute("zeroHeight");
+            return z == "1" || string.Equals(z, "true", System.StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -1362,10 +1447,6 @@ namespace OutSystems.NssAdvanced_Excel
         {
             var rec = new RCConditionalFormatStyleRecord(null);
             ExcelDxfStyleConditionalFormatting style = rule.Style;
-            if (style == null)
-            {
-                return rec;
-            }
             System.Xml.XmlElement dxfFont = DxfFontNode(ws, rule);
 
             // Fill
@@ -1478,11 +1559,6 @@ namespace OutSystems.NssAdvanced_Excel
         /// </summary>
         internal static void PreserveConditionalFormattingStyles(ExcelWorksheet source, ExcelWorksheet copy)
         {
-            if (source == null || copy == null)
-            {
-                return;
-            }
-
             if (source.Workbook != copy.Workbook)
             {
                 RemoveDxfIds(copy);
@@ -1503,7 +1579,7 @@ namespace OutSystems.NssAdvanced_Excel
                     ApplyConditionalFormattingStyle(copy.ConditionalFormatting[i].Style, styleRecord);
                 }
             }
-            catch
+            catch // coverage: defensive, never block a worksheet copy because of an unreadable rule style
             {
                 // never block a worksheet copy because of this
             }
@@ -1547,7 +1623,7 @@ namespace OutSystems.NssAdvanced_Excel
                     }
                 }
             }
-            catch
+            catch // coverage: defensive, never block a worksheet copy because of a hyperlink
             {
                 // never block a worksheet copy because of this
             }
@@ -1620,11 +1696,6 @@ namespace OutSystems.NssAdvanced_Excel
         {
             RCAddressRecord add = new RCAddressRecord(null);
 
-            if (address == null)
-            {
-                return add;
-            }
-
             add.ssSTAddress.ssAddress = address.Address;
             add.ssSTAddress.ssColumn = address.Column;
             add.ssSTAddress.ssIsRef = address.IsRef;
@@ -1639,11 +1710,11 @@ namespace OutSystems.NssAdvanced_Excel
         /// <param name="message">What to log</param>
         internal static void LogMessage(object message)
         {
-            try
+            try // coverage: platform-only, needs the OutSystems runtime (tests have none, so the call throws)
             {
                 GenericExtendedActions.LogMessage(AppInfo.GetAppInfo().OsContext, message?.ToString() ?? "", "AdvXL");
             }
-            catch
+            catch // coverage: defensive, logging must never throw
             {
                 // Logging must never throw (e.g. when no OutSystems runtime context is available).
             }

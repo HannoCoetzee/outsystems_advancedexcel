@@ -426,8 +426,8 @@ namespace OutSystems.NssAdvanced_Excel {
 		/// Returns the pictures in the worksheet (not charts or shapes), each with its name, content and the cell of its top-left corner. Unlike the rest of the extension, Row and Column here count from 0.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to read.</param>
-		/// <param name="ssImages">One record per picture: Name, Content, and the Row and Column of its top-left corner, counted from 0 (A1 is 0, 0). Empty when there are none.</param>
-		void MssWorksheet_GetImages(object ssWorksheet, out RLImageRecordList ssImages);
+		/// <param name="ssImageList">One record per picture: Name, Content, and the Row and Column of its top-left corner, counted from 0 (A1 is 0, 0). Empty when there are none.</param>
+		void MssWorksheet_GetImages(object ssWorksheet, out RLImageRecordList ssImageList);
 
 		/// <summary>
 		/// Returns the worksheet at the given 1-based position.
