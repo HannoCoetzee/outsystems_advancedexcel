@@ -71,6 +71,10 @@ namespace OutSystems.NssAdvanced_Excel
 				? (ssInFooter ? headerFooter.EvenFooter : headerFooter.EvenHeader)
 				: null;
 
+			// EPPlus links pictures to their image files only when it creates the header/footer drawing part;
+			// on a part loaded from the file (a reopened workbook, or one saved before) the links are added here.
+			var linker = Util.HeaderFooterImageLinker.For(headerFooter);
+
 			// InsertPicture copies the picture into the package, so the image can be disposed here.
 			using (Image img = Util.ImageFromBytes(ssImage, nameof(ssImage)))
 			{
@@ -90,6 +94,10 @@ namespace OutSystems.NssAdvanced_Excel
 				{
 					evenTarget.InsertPicture(img, alignment);
 				}
+			}
+			if (linker != null)
+			{
+				linker.LinkNewPictures();
 			}
 		} // MssWorksheet_AddHeaderFooterImage
 
@@ -1868,6 +1876,7 @@ namespace OutSystems.NssAdvanced_Excel
             ws = p.Workbook.Worksheets.Add(ssWorksheetName, wsToCopy);
             Util.PreserveConditionalFormattingStyles(wsToCopy, ws);
             Util.PreserveHyperlinks(wsToCopy, ws);
+            Util.RepairCopiedHeaderFooterPictures(wsToCopy, ws);
             ssWorksheet = ws;
         } // MssWorkbook_AddCopyWorksheet
 
@@ -2452,13 +2461,14 @@ namespace OutSystems.NssAdvanced_Excel
         public void MssColumn_Delete(object ssWorksheet, int ssStartColumnNumber, int ssNumberOfColumns)
         {
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
+            Util.ValidateCommentDrawingIndex(ws);
 
-            // Delete all comments from cells in column(s) before deleting the column(s).
-            // Considers the rows in the dimension of the worksheet to prevent unnecessary processing.
-            int nrRows = ws.Dimension?.Rows ?? 0;
-            RemoveCommentsInRange(ws, 1, nrRows, ssStartColumnNumber, ssStartColumnNumber + ssNumberOfColumns - 1);
+            // Delete all comments from cells in column(s) before deleting the column(s), in every row: a comment
+            // on a cell without a value is outside the sheet's Dimension (KI-77).
+            RemoveCommentsInRange(ws, 1, ExcelPackage.MaxRows, ssStartColumnNumber, ssStartColumnNumber + ssNumberOfColumns - 1);
 
             ws.DeleteColumn(ssStartColumnNumber, ssNumberOfColumns);
+            Util.RebuildCommentDrawingIndex(ws);
         } // MssColumn_Delete
 
         /// <summary>
@@ -2584,7 +2594,10 @@ namespace OutSystems.NssAdvanced_Excel
         public void MssColumn_Insert(object ssWorksheet, int ssInsertAt, int ssNumberOfColumns, int ssCopyStylesFrom)
         {
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
+            Util.ValidateCommentDrawingIndex(ws);
+
             ws.InsertColumn(ssInsertAt, ssNumberOfColumns, ssCopyStylesFrom);
+            Util.RebuildCommentDrawingIndex(ws);
         } // MssColumn_Insert
 
         /// <summary>
@@ -2596,13 +2609,14 @@ namespace OutSystems.NssAdvanced_Excel
         public void MssRow_Delete(object ssWorksheet, int ssStartRowNumber, int ssNumberOfRows)
         {
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
+            Util.ValidateCommentDrawingIndex(ws);
 
-            // Delete all comments from cells in row(s) before deleting the row(s).
-            // Considers the columns in the dimension of the worksheet to prevent unnecessary processing.
-            int nrColumns = ws.Dimension?.Columns ?? 0;
-            RemoveCommentsInRange(ws, ssStartRowNumber, ssStartRowNumber + ssNumberOfRows - 1, 1, nrColumns);
+            // Delete all comments from cells in row(s) before deleting the row(s), in every column: a comment
+            // on a cell without a value is outside the sheet's Dimension (KI-77).
+            RemoveCommentsInRange(ws, ssStartRowNumber, ssStartRowNumber + ssNumberOfRows - 1, 1, ExcelPackage.MaxColumns);
 
             ws.DeleteRow(ssStartRowNumber, ssNumberOfRows);
+            Util.RebuildCommentDrawingIndex(ws);
         } // MssRow_Delete
 
         /// <summary>
@@ -3213,8 +3227,10 @@ namespace OutSystems.NssAdvanced_Excel
         public void MssRow_Insert(object ssWorksheet, int ssInsertAt, int ssNrRows, int ssCopyStyleFromRow)
         {
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
+            Util.ValidateCommentDrawingIndex(ws);
 
             ws.InsertRow(ssInsertAt, ssNrRows, ssCopyStyleFromRow);
+            Util.RebuildCommentDrawingIndex(ws);
         } // MssRow_Insert
 
         /// <summary>
@@ -3597,6 +3613,7 @@ namespace OutSystems.NssAdvanced_Excel
                 newSheet = ee.Workbook.Worksheets.Add(copyName, ws);
                 Util.PreserveConditionalFormattingStyles(ws, newSheet);
                 Util.PreserveHyperlinks(ws, newSheet);
+                Util.RepairCopiedHeaderFooterPictures(ws, newSheet);
                 if (ssIndexWhereToAdd > 0)
                 {
                     MssWorkbook_ChangeSheetIndex((object)ee, newSheet.Index, ssIndexWhereToAdd);
