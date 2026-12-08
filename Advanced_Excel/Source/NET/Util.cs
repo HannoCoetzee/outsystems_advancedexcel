@@ -122,6 +122,276 @@ namespace OutSystems.NssAdvanced_Excel
         /// picture from the shape, so they showed nothing. Run just before saving, so later column and row
         /// size changes are included.
         /// </summary>
+        /// <summary>
+        /// Adds the missing image relationships of header/footer pictures inserted into a VML drawing part that
+        /// EPPlus 4.5 loaded from the file. EPPlus creates them only for a new part (SaveHeaderFooterImages), so a
+        /// picture added after a reopen or an earlier save was written with an empty o:relid and did not show (KI-74).
+        /// Uses EPPlus's internal members, as its own save code does; For returns null when the part is new.
+        /// </summary>
+        internal sealed class HeaderFooterImageLinker
+        {
+            private const System.Reflection.BindingFlags Members = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            private const string ImageRelationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+
+            private readonly OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPictureCollection _pictures;
+            private readonly object _part;
+            private readonly Uri _partUri;
+            private readonly HashSet<OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture> _existing = new HashSet<OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture>();
+            private readonly System.Reflection.PropertyInfo _imageUri;
+            private readonly System.Reflection.PropertyInfo _relId;
+            private readonly System.Reflection.MethodInfo _createRelationship;
+            private readonly object _internalMode;
+
+            private HeaderFooterImageLinker(OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPictureCollection pictures, object part, Uri partUri)
+            {
+                _pictures = pictures;
+                _part = part;
+                _partUri = partUri;
+                foreach (OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture pic in pictures)
+                {
+                    _existing.Add(pic);
+                }
+
+                // Every member is resolved here, before the picture is inserted, so a different EPPlus build fails without changing the sheet.
+                Type pictureType = typeof(OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture);
+                _imageUri = Member(pictureType, "ImageUri");
+                _relId = Member(pictureType, "RelId");
+                Type targetModeType = typeof(ExcelPackage).Assembly.GetType("OfficeOpenXml.Packaging.TargetMode", false);
+                _createRelationship = targetModeType == null ? null : part.GetType().GetMethod("CreateRelationship", Members, null,
+                    new Type[] { typeof(Uri), targetModeType, typeof(string) }, null);
+                if (_createRelationship == null || !Enum.IsDefined(targetModeType, "Internal")
+                    || _createRelationship.ReturnType.GetProperty("Id", Members) == null)
+                {
+                    throw Unsupported("ZipPackagePart.CreateRelationship");
+                }
+                _internalMode = Enum.Parse(targetModeType, "Internal");
+            }
+
+            /// <summary>Call before inserting pictures. Null when the VML part is new, because EPPlus then links every picture on save.</summary>
+            internal static HeaderFooterImageLinker For(ExcelHeaderFooter headerFooter)
+            {
+                var pictures = headerFooter.Pictures;
+                Type collectionType = typeof(OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingBaseCollection);
+                var partProperty = Member(collectionType, "Part");
+                var uriProperty = Member(collectionType, "Uri");
+                object part = partProperty.GetValue(pictures, null);
+                if (part == null)
+                {
+                    return null;
+                }
+                return new HeaderFooterImageLinker(pictures, part, (Uri)uriProperty.GetValue(pictures, null));
+            }
+
+            /// <summary>Links each picture inserted since For to its image file, as EPPlus does for a new part.</summary>
+            internal void LinkNewPictures()
+            {
+                Uri baseUri = new Uri("http://package" + _partUri.OriginalString);
+                foreach (OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture pic in _pictures)
+                {
+                    if (_existing.Contains(pic))
+                    {
+                        continue;
+                    }
+                    Uri target = (Uri)_imageUri.GetValue(pic, null);
+                    Uri relative = baseUri.MakeRelativeUri(new Uri("http://package" + target.OriginalString));
+                    object rel = _createRelationship.Invoke(_part, new object[] { relative, _internalMode, ImageRelationship });
+                    string id = (string)rel.GetType().GetProperty("Id", Members).GetValue(rel, null);
+                    _relId.SetValue(pic, id, null);
+                }
+            }
+
+            private static System.Reflection.PropertyInfo Member(Type type, string name)
+            {
+                var p = type.GetProperty(name, Members);
+                if (p == null)
+                {
+                    throw Unsupported(type.Name + "." + name);
+                }
+                return p;
+            }
+
+            private static InvalidOperationException Unsupported(string member)
+            {
+                return new InvalidOperationException("This EPPlus version can't link header and footer pictures (" + member + " not found).");
+            }
+        }
+
+        /// <summary>
+        /// Re-synchronises EPPlus 4.5's two comment lookups after rows or columns are inserted or deleted (KI-77).
+        /// EPPlus moves each comment's cell, but leaves VmlDrawingsComments._drawings keyed by the old cell ids,
+        /// and on a sheet loaded from a file it also leaves each comment shape's Range and the worksheet's
+        /// _commentsStore (cell to comment index) on the old cells. A later Comment_Delete, Comment_Add on the
+        /// moved cell or an overlapping Row_Delete/Column_Delete then threw "Key does not exists" or
+        /// "Comment does not exist in the worksheet". The saved file was already correct.
+        /// Uses EPPlus's internal members; callers validate before changing the sheet.
+        /// </summary>
+        private sealed class CommentDrawingIndex
+        {
+            private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+            private static volatile CommentDrawingIndex _cached;
+
+            private readonly PropertyInfo _vmlDrawingsComments;
+            private readonly FieldInfo _drawings;
+            private readonly Type _listType;
+            private readonly ConstructorInfo _rangeCollectionCtor;
+            private readonly PropertyInfo _topNode;
+            private readonly PropertyInfo _shapeRange;
+            private readonly FieldInfo _commentList;
+            private readonly FieldInfo _commentsStore;
+            private readonly MethodInfo _storeSetValue;
+
+            private CommentDrawingIndex()
+            {
+                _vmlDrawingsComments = typeof(ExcelWorksheet).GetProperty("VmlDrawingsComments", Members);
+                if (_vmlDrawingsComments == null)
+                {
+                    throw Unsupported("ExcelWorksheet.VmlDrawingsComments");
+                }
+                _drawings = _vmlDrawingsComments.PropertyType.GetField("_drawings", Members);
+                if (_drawings == null || !typeof(System.Collections.IEnumerable).IsAssignableFrom(_drawings.FieldType))
+                {
+                    throw Unsupported(_vmlDrawingsComments.PropertyType.Name + "._drawings");
+                }
+                Type rangeIdType = typeof(ExcelPackage).Assembly.GetType("OfficeOpenXml.IRangeID", false);
+                if (rangeIdType == null)
+                {
+                    throw Unsupported("OfficeOpenXml.IRangeID");
+                }
+                _listType = typeof(List<>).MakeGenericType(rangeIdType);
+                _rangeCollectionCtor = _drawings.FieldType.GetConstructor(Members, null, new Type[] { _listType }, null);
+                if (_rangeCollectionCtor == null)
+                {
+                    throw Unsupported(_drawings.FieldType.Name + ".ctor(List<IRangeID>)");
+                }
+                _topNode = typeof(XmlHelper).GetProperty("TopNode", Members);
+                if (_topNode == null || !typeof(System.Xml.XmlNode).IsAssignableFrom(_topNode.PropertyType))
+                {
+                    throw Unsupported("XmlHelper.TopNode");
+                }
+                _shapeRange = typeof(OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingComment).GetProperty("Range", Members);
+                if (_shapeRange == null || !_shapeRange.CanWrite || _shapeRange.PropertyType != typeof(ExcelRangeBase))
+                {
+                    throw Unsupported("ExcelVmlDrawingComment.Range");
+                }
+                _commentList = typeof(ExcelCommentCollection).GetField("_list", Members);
+                if (_commentList == null || !typeof(System.Collections.IList).IsAssignableFrom(_commentList.FieldType))
+                {
+                    throw Unsupported("ExcelCommentCollection._list");
+                }
+                _commentsStore = typeof(ExcelWorksheet).GetField("_commentsStore", Members);
+                _storeSetValue = _commentsStore == null ? null
+                    : _commentsStore.FieldType.GetMethod("SetValue", Members, null, new Type[] { typeof(int), typeof(int), typeof(int) }, null);
+                if (_storeSetValue == null || _commentsStore.FieldType.GetConstructor(Members, null, Type.EmptyTypes, null) == null)
+                {
+                    throw Unsupported("ExcelWorksheet._commentsStore");
+                }
+            }
+
+            /// <summary>Resolves every EPPlus internal member needed to rebuild the comment drawing index.</summary>
+            internal static CommentDrawingIndex Resolve()
+            {
+                CommentDrawingIndex resolved = _cached;
+                if (resolved == null)
+                {
+                    resolved = new CommentDrawingIndex();
+                    _cached = resolved;
+                }
+                return resolved;
+            }
+
+            /// <summary>
+            /// Moves each comment shape to its comment's current cell, re-keys VmlDrawingsComments._drawings from
+            /// the shapes, and rebuilds _commentsStore from the comments' current cells and list positions.
+            /// </summary>
+            internal void Rebuild(ExcelWorksheet ws)
+            {
+                object vml = _vmlDrawingsComments.GetValue(ws, null);
+                var comments = (System.Collections.IList)_commentList.GetValue(ws.Comments);
+                if (vml == null || comments == null)
+                {
+                    return;
+                }
+                object drawings = _drawings.GetValue(vml);
+                if (drawings == null)
+                {
+                    return;
+                }
+
+                // A comment and its shape wrap the same <v:shape> node.
+                var cellByShape = new Dictionary<System.Xml.XmlNode, ExcelAddress>();
+                foreach (ExcelComment comment in comments)
+                {
+                    var node = _topNode.GetValue(comment, null) as System.Xml.XmlNode;
+                    if (node != null && !string.IsNullOrEmpty(comment.Address))
+                    {
+                        var cell = new ExcelAddress(comment.Address);
+                        cellByShape[node] = cell;
+                        // ExcelComment is itself a comment shape; EPPlus's Remove looks it up by this Range.
+                        _shapeRange.SetValue(comment, ws.Cells[cell.Start.Row, cell.Start.Column], null);
+                    }
+                }
+
+                var list = (System.Collections.IList)Activator.CreateInstance(_listType);
+                foreach (object item in (System.Collections.IEnumerable)drawings)
+                {
+                    var node = _topNode.GetValue(item, null) as System.Xml.XmlNode;
+                    ExcelAddress cell;
+                    if (node != null && cellByShape.TryGetValue(node, out cell))
+                    {
+                        _shapeRange.SetValue(item, ws.Cells[cell.Start.Row, cell.Start.Column], null);
+                    }
+                    list.Add(item);
+                }
+                _drawings.SetValue(vml, _rangeCollectionCtor.Invoke(new object[] { list }));
+
+                object store = Activator.CreateInstance(_commentsStore.FieldType, true);
+                for (int i = 0; i < comments.Count; i++)
+                {
+                    var comment = (ExcelComment)comments[i];
+                    if (string.IsNullOrEmpty(comment.Address))
+                    {
+                        continue;
+                    }
+                    var cell = new ExcelAddress(comment.Address);
+                    _storeSetValue.Invoke(store, new object[] { cell.Start.Row, cell.Start.Column, i });
+                }
+                _commentsStore.SetValue(ws, store);
+            }
+
+            private static InvalidOperationException Unsupported(string member)
+            {
+                return new InvalidOperationException("This EPPlus version can't update comment positions (" + member + " not found).");
+            }
+        }
+
+        /// <summary>
+        /// Checks that the EPPlus internal members needed by <see cref="RebuildCommentDrawingIndex"/> are
+        /// present before rows or columns are inserted or deleted on a sheet that has comments, so an
+        /// incompatible EPPlus build fails without changing the sheet (KI-77).
+        /// </summary>
+        internal static void ValidateCommentDrawingIndex(ExcelWorksheet ws)
+        {
+            if (ws.Comments.Count == 0)
+            {
+                return;
+            }
+            CommentDrawingIndex.Resolve();
+        }
+
+        /// <summary>
+        /// Re-keys the worksheet's comment VML drawing index from each shape's current cell id after rows
+        /// or columns are inserted or deleted (KI-77). Does nothing when the sheet has no comments.
+        /// </summary>
+        internal static void RebuildCommentDrawingIndex(ExcelWorksheet ws)
+        {
+            if (ws.Comments.Count == 0)
+            {
+                return;
+            }
+            CommentDrawingIndex.Resolve().Rebuild(ws);
+        }
+
         public static void SyncPictureShapes(ExcelWorksheet ws)
         {
             if (ws.Drawings.Count == 0)
@@ -1875,6 +2145,170 @@ namespace OutSystems.NssAdvanced_Excel
             {
                 // never block a worksheet copy because of this
             }
+        }
+
+        /// <summary>
+        /// Repairs header and footer pictures copied by EPPlus 4.5's <c>Worksheets.Add(name, source)</c>.
+        /// Fixes two EPPlus 4.5 defects:
+        /// 1. When a source picture came from a saved file, EPPlus copies its <c>type</c> attribute next to
+        ///    the new shape's <c>o:type</c> attribute (empty namespace), producing duplicate <c>type</c>
+        ///    attributes in the saved VML part so it is no longer well-formed XML (KI-78).
+        /// 2. When the source sheet belongs to a different workbook, the copied pictures keep the source
+        ///    package's <c>ImageUri</c> without copying the image part into the target package, leaving VML
+        ///    relationships pointing to missing media parts (KI-79).
+        /// All internal EPPlus members are resolved before anything changes, and no reflection runs when
+        /// the copy has no header or footer pictures.
+        /// </summary>
+        /// <param name="source">The worksheet that was copied.</param>
+        /// <param name="copy">The newly created worksheet copy.</param>
+        internal static void RepairCopiedHeaderFooterPictures(ExcelWorksheet source, ExcelWorksheet copy)
+        {
+            if (source == null || copy == null)
+            {
+                return;
+            }
+            var copyPictures = copy.HeaderFooter.Pictures;
+            if (copyPictures.Count == 0)
+            {
+                return;
+            }
+
+            const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+            // Resolve every EPPlus member before modifying the copy or the target package.
+            Type pictureType = typeof(OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture);
+            PropertyInfo topNodeProperty = pictureType.GetProperty("TopNode", members);
+            if (topNodeProperty == null || !typeof(System.Xml.XmlNode).IsAssignableFrom(topNodeProperty.PropertyType))
+            {
+                throw UnsupportedHeaderFooterCopy("ExcelVmlDrawingPicture.TopNode");
+            }
+            FieldInfo packageField = typeof(ExcelWorksheet).GetField("_package", members);
+            if (packageField == null || packageField.FieldType != typeof(ExcelPackage))
+            {
+                throw UnsupportedHeaderFooterCopy("ExcelWorksheet._package");
+            }
+            PropertyInfo imageUriProperty = pictureType.GetProperty("ImageUri", members);
+            if (imageUriProperty == null || !imageUriProperty.CanRead || !imageUriProperty.CanWrite || imageUriProperty.PropertyType != typeof(Uri))
+            {
+                throw UnsupportedHeaderFooterCopy("ExcelVmlDrawingPicture.ImageUri");
+            }
+            PropertyInfo packageProperty = typeof(ExcelPackage).GetProperty("Package", members);
+            if (packageProperty == null)
+            {
+                throw UnsupportedHeaderFooterCopy("ExcelPackage.Package");
+            }
+            Type zipPackageType = packageProperty.PropertyType;
+            MethodInfo partExistsMethod = zipPackageType.GetMethod("PartExists", members, null, new Type[] { typeof(Uri) }, null);
+            if (partExistsMethod == null || partExistsMethod.ReturnType != typeof(bool))
+            {
+                throw UnsupportedHeaderFooterCopy("ZipPackage.PartExists");
+            }
+            MethodInfo getPartMethod = zipPackageType.GetMethod("GetPart", members, null, new Type[] { typeof(Uri) }, null);
+            if (getPartMethod == null)
+            {
+                throw UnsupportedHeaderFooterCopy("ZipPackage.GetPart");
+            }
+            MethodInfo getStreamMethod = getPartMethod.ReturnType.GetMethod("GetStream", members, null, Type.EmptyTypes, null);
+            if (getStreamMethod == null || !typeof(MemoryStream).IsAssignableFrom(getStreamMethod.ReturnType))
+            {
+                throw UnsupportedHeaderFooterCopy("ZipPackagePart.GetStream");
+            }
+            MethodInfo addImageMethod = typeof(ExcelPackage).GetMethod("AddImage", members, null, new Type[] { typeof(byte[]) }, null);
+            if (addImageMethod == null)
+            {
+                throw UnsupportedHeaderFooterCopy("ExcelPackage.AddImage");
+            }
+            PropertyInfo imageInfoUriProperty = addImageMethod.ReturnType.GetProperty("Uri", members);
+            if (imageInfoUriProperty == null || imageInfoUriProperty.PropertyType != typeof(Uri))
+            {
+                throw UnsupportedHeaderFooterCopy("ImageInfo.Uri");
+            }
+
+            // KI-78: remove the un-namespaced o:type attribute when a normal type attribute is also present.
+            foreach (OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture pic in copyPictures)
+            {
+                var topNode = topNodeProperty.GetValue(pic, null) as System.Xml.XmlNode;
+                if (topNode == null || topNode.Attributes == null)
+                {
+                    continue;
+                }
+                System.Xml.XmlAttribute duplicateType = null;
+                bool hasType = false;
+                foreach (System.Xml.XmlAttribute att in topNode.Attributes)
+                {
+                    if (att.Name == "o:type" && string.IsNullOrEmpty(att.NamespaceURI))
+                    {
+                        duplicateType = att;
+                    }
+                    else if (att.Name == "type")
+                    {
+                        hasType = true;
+                    }
+                }
+                if (duplicateType != null && hasType)
+                {
+                    topNode.Attributes.Remove(duplicateType);
+                }
+            }
+
+            // KI-79: when copying across workbooks, add each source image to the target package and repoint ImageUri.
+            var sourcePackage = packageField.GetValue(source) as ExcelPackage;
+            var copyPackage = packageField.GetValue(copy) as ExcelPackage;
+            if (sourcePackage == null || copyPackage == null || ReferenceEquals(sourcePackage, copyPackage))
+            {
+                return;
+            }
+
+            var sourceById = new Dictionary<string, OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture>(StringComparer.Ordinal);
+            foreach (OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture sourcePic in source.HeaderFooter.Pictures)
+            {
+                if (sourcePic.Id != null)
+                {
+                    sourceById[sourcePic.Id] = sourcePic;
+                }
+            }
+
+            object sourceZip = packageProperty.GetValue(sourcePackage, null);
+            if (sourceZip == null)
+            {
+                return;
+            }
+
+            foreach (OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture copyPic in copyPictures)
+            {
+                OfficeOpenXml.Drawing.Vml.ExcelVmlDrawingPicture sourcePic;
+                if (copyPic.Id == null || !sourceById.TryGetValue(copyPic.Id, out sourcePic))
+                {
+                    continue;
+                }
+                Uri sourceUri = imageUriProperty.GetValue(sourcePic, null) as Uri;
+                if (sourceUri == null || !(bool)partExistsMethod.Invoke(sourceZip, new object[] { sourceUri }))
+                {
+                    continue;
+                }
+                object sourcePart = getPartMethod.Invoke(sourceZip, new object[] { sourceUri });
+                if (sourcePart == null)
+                {
+                    continue;
+                }
+                var stream = getStreamMethod.Invoke(sourcePart, null) as MemoryStream;
+                if (stream == null)
+                {
+                    continue;
+                }
+                byte[] imageBytes = stream.ToArray();
+                object imageInfo = addImageMethod.Invoke(copyPackage, new object[] { imageBytes });
+                Uri copyUri = imageInfo == null ? null : imageInfoUriProperty.GetValue(imageInfo, null) as Uri;
+                if (copyUri != null)
+                {
+                    imageUriProperty.SetValue(copyPic, copyUri, null);
+                }
+            }
+        }
+
+        private static InvalidOperationException UnsupportedHeaderFooterCopy(string member)
+        {
+            return new InvalidOperationException("This EPPlus version can't copy header and footer pictures (" + member + " not found).");
         }
 
         private static bool RuleUsesDxfStyle(OfficeOpenXml.ConditionalFormatting.eExcelConditionalFormattingRuleType type)
