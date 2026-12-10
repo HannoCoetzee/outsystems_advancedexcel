@@ -1013,6 +1013,20 @@ namespace OutSystems.NssAdvanced_Excel
         }
 
         /// <summary>
+        /// A new EPPlus package that counts worksheets from 1, as every action documents. EPPlus reads the
+        /// appSetting EPPlus:ExcelPackage.Compatibility.IsWorksheets1Based when it creates a package, so a
+        /// module whose web.config sets it to false would otherwise count from 0: opening threw
+        /// "Worksheet position out of range." and the actions that take a worksheet index used the next sheet.
+        /// The setting survives ExcelPackage.Load, including the reload in Workbook_GetBinaryData.
+        /// </summary>
+        internal static ExcelPackage NewPackage()
+        {
+            ExcelPackage p = new ExcelPackage();
+            p.Compatibility.IsWorksheets1Based = true;
+            return p;
+        }
+
+        /// <summary>
         /// When the input starts with the zip signature PK (0x50 0x4B), verify that the archive
         /// is a complete zip package by reading its central directory and streaming every entry to
         /// the end. An old .xls compound file is rejected with a message saying only .xlsx is supported;
