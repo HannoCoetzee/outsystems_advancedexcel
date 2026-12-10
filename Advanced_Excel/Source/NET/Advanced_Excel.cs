@@ -2114,7 +2114,7 @@ namespace OutSystems.NssAdvanced_Excel
         public void MssWorkbook_Create(int ssNumberOfSheets, string ssFirstSheetName, RLNewSheetRecordList ssSheetNames, out object ssWorkbook)
         {
             ssWorkbook = null;
-            ExcelPackage p = new ExcelPackage();
+            ExcelPackage p = Util.NewPackage();
             ExcelWorkbook wb = p.Workbook;
 
             if (ssSheetNames == null || ssSheetNames.Count == 0 || (ssSheetNames.Count == 1 && ssSheetNames[0].ssSTNewSheet.ssName == "" && ssSheetNames[0].ssSTNewSheet.ssIndex == 0))
@@ -3810,7 +3810,7 @@ namespace OutSystems.NssAdvanced_Excel
                 throw new ArgumentException("You need to specify at least one of FileName or Binary_Data");
             }
 
-            ExcelPackage p = new ExcelPackage();
+            ExcelPackage p = Util.NewPackage();
             if (fileName.StartsWith("http:", StringComparison.OrdinalIgnoreCase) || fileName.StartsWith("https:", StringComparison.OrdinalIgnoreCase))
             {
                 const int timeoutMs = 30000;                 // fail fast instead of hanging on a slow/dead host
