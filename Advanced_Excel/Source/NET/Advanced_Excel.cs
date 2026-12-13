@@ -1919,10 +1919,21 @@ namespace OutSystems.NssAdvanced_Excel
             ExcelPackage p;
             p = AsWorkbook(ssWorkbook);
             wb = p.Workbook;
+            RequireWorksheetIndex(p, ssWorksheetNumber, nameof(ssWorksheetNumber));
             ws = wb.Worksheets[ssWorksheetNumber];
 
             ssWorksheet = ws;
         } // MssWorksheet_SelectByIndex
+
+        /// <summary>Throws when the workbook has no worksheet at this 1-based index, saying how many it has.</summary>
+        private static void RequireWorksheetIndex(ExcelPackage p, int index, string paramName)
+        {
+            int count = p.Workbook.Worksheets.Count;
+            if (index < 1 || index > count)
+            {
+                throw new ArgumentException($"Worksheet index {index} does not exist: the workbook has {count} worksheet(s), numbered from 1.", paramName);
+            }
+        }
 
         /// <summary>
         /// Select a worksheet to work on by its name
@@ -3553,6 +3564,7 @@ namespace OutSystems.NssAdvanced_Excel
 
             if (ssWorksheetIndex > 0)
             {
+                RequireWorksheetIndex(p, ssWorksheetIndex, nameof(ssWorksheetIndex));
                 ws = p.Workbook.Worksheets[ssWorksheetIndex];
                 ssWorksheet = ws;
                 return;
@@ -4096,6 +4108,10 @@ namespace OutSystems.NssAdvanced_Excel
         /// </summary>
         private static void LoadPackage(ExcelPackage p, byte[] data, string password, string paramName)
         {
+            if (Util.IsStrictOpenXml(data))
+            {
+                throw new ArgumentException("The workbook is saved as Strict Open XML Spreadsheet, which Advanced Excel can't read. Save it in Excel as Excel Workbook (*.xlsx) and try again.", paramName);
+            }
             var tablesWithoutFilter = Util.CollectTablesWithoutAutoFilter(data);
             var zeroHeightRowRecords = Util.CollectZeroHeightRowRecords(data);
             try
