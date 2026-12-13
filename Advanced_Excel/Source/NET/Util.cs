@@ -1021,9 +1021,100 @@ namespace OutSystems.NssAdvanced_Excel
         /// </summary>
         internal static ExcelPackage NewPackage()
         {
+            if (!epplusChecked)
+            {
+                EnsureShippedEPPlus(typeof(ExcelPackage).Assembly.GetName(), ReferencedEPPlus());
+                epplusChecked = true;
+            }
             ExcelPackage p = new ExcelPackage();
             p.Compatibility.IsWorksheets1Based = true;
             return p;
+        }
+
+        private static bool epplusChecked;
+
+        /// <summary>The EPPlus this extension was compiled against, or null if the reference can't be read.</summary>
+        private static System.Reflection.AssemblyName ReferencedEPPlus()
+        {
+            foreach (System.Reflection.AssemblyName name in typeof(Util).Assembly.GetReferencedAssemblies())
+            {
+                if (string.Equals(name.Name, "EPPlus", StringComparison.OrdinalIgnoreCase))
+                {
+                    return name;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Throws when the EPPlus that is loaded is not the one this extension ships. When another extension in the
+        /// same module ships its own EPPlus.dll, the module can end up running on that one instead: newer EPPlus
+        /// versions count worksheets from 0 and change methods, so actions failed with errors such as
+        /// "Worksheet position out of range." that don't point at the cause.
+        /// </summary>
+        internal static void EnsureShippedEPPlus(System.Reflection.AssemblyName loaded, System.Reflection.AssemblyName shipped)
+        {
+            if (loaded == null || shipped == null)
+            {
+                return;
+            }
+            bool sameVersion = loaded.Version == null || shipped.Version == null || loaded.Version.Equals(shipped.Version);
+            byte[] loadedKey = loaded.GetPublicKeyToken() ?? new byte[0];
+            byte[] shippedKey = shipped.GetPublicKeyToken() ?? new byte[0];
+            bool sameKey = loadedKey.Length == shippedKey.Length && System.Linq.Enumerable.SequenceEqual(loadedKey, shippedKey);
+            if (sameVersion && sameKey)
+            {
+                return;
+            }
+            throw new InvalidOperationException("Advanced Excel is running on a different EPPlus.dll (version " + loaded.Version
+                + ") than the one it ships with. Another extension in this module probably includes its own EPPlus.dll. "
+                + "Use the extensions that need different EPPlus versions from separate modules.");
+        }
+
+        /// <summary>
+        /// True when the zip package is saved as Strict Open XML Spreadsheet: its package relationship to the
+        /// workbook uses the Strict namespace. EPPlus 4.5 doesn't read that format and loads such a workbook
+        /// with no worksheets. Not a zip, or no readable _rels/.rels: false.
+        /// Residual risk (accepted): an encrypted Strict workbook is only a zip after EPPlus decrypts it, so it
+        /// still opens with no worksheets.
+        /// </summary>
+        internal static bool IsStrictOpenXml(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length < 2 || bytes[0] != 0x50 || bytes[1] != 0x4B)
+            {
+                return false;
+            }
+            try
+            {
+                using (var ms = new MemoryStream(bytes, false))
+                using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read))
+                {
+                    System.IO.Compression.ZipArchiveEntry rels = zip.GetEntry("_rels/.rels");
+                    if (rels == null)
+                    {
+                        return false;
+                    }
+                    var doc = new System.Xml.XmlDocument { XmlResolver = null };
+                    using (Stream s = rels.Open())
+                    using (var reader = System.Xml.XmlReader.Create(s, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null }))
+                    {
+                        doc.Load(reader);
+                    }
+                    foreach (System.Xml.XmlNode node in doc.GetElementsByTagName("Relationship", "http://schemas.openxmlformats.org/package/2006/relationships"))
+                    {
+                        System.Xml.XmlAttribute type = node.Attributes == null ? null : node.Attributes["Type"];
+                        if (type != null && type.Value == "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument")
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException || ex is System.Xml.XmlException)
+            {
+                return false;
+            }
+            return false;
         }
 
         /// <summary>
