@@ -366,6 +366,431 @@ namespace OutSystems.NssAdvanced_Excel
         }
 
         /// <summary>
+        /// Renames a worksheet and updates what refers to it, as Excel does. EPPlus 4.5 rewrites every cell formula
+        /// of the workbook when a name changes, and gets it wrong: it misses unquoted references, writes names with
+        /// an apostrophe without doubling it, and drops the sheet from a reference to a name. It doesn't update
+        /// anything outside the cells. So its formula stores are set aside while the name changes, and the
+        /// references are updated here (KI-76).
+        /// </summary>
+        private sealed class SheetRenamer
+        {
+            private const System.Reflection.BindingFlags Members = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+            private static SheetRenamer _cached;
+
+            private readonly System.Reflection.FieldInfo _formulas;
+            private readonly System.Reflection.FieldInfo _formulaTokens;
+            private readonly System.Reflection.FieldInfo _sharedFormulas;
+            private readonly System.Reflection.FieldInfo _hyperLinks;
+            private readonly System.Reflection.FieldInfo _dataValidation;
+            private readonly System.Reflection.FieldInfo _pivotSourceRange;
+            private readonly System.Reflection.PropertyInfo _nameFormula;
+            private readonly System.Reflection.PropertyInfo _sharedFormula;
+            private readonly System.Reflection.PropertyInfo _sharedTokens;
+            private readonly Type _enumerator;
+
+            private SheetRenamer()
+            {
+                _formulas = Field(typeof(ExcelWorksheet), "_formulas");
+                _formulaTokens = Field(typeof(ExcelWorksheet), "_formulaTokens");
+                _sharedFormulas = Field(typeof(ExcelWorksheet), "_sharedFormulas");
+                _hyperLinks = Field(typeof(ExcelWorksheet), "_hyperLinks");
+                _dataValidation = Field(typeof(ExcelWorksheet), "_dataValidation");
+                _pivotSourceRange = Field(typeof(OfficeOpenXml.Table.PivotTable.ExcelPivotCacheDefinition), "_sourceRange");
+                Type shared = _sharedFormulas.FieldType.GetGenericArguments()[1];
+                _sharedFormula = shared.GetProperty("Formula", Members);
+                _sharedTokens = shared.GetProperty("Tokens", Members);
+                _enumerator = typeof(ExcelWorksheet).Assembly.GetType("CellsStoreEnumerator`1");
+                _nameFormula = typeof(ExcelNamedRange).GetProperty("NameFormula", Members);
+                if (_nameFormula == null || _sharedFormula == null || _sharedTokens == null || _enumerator == null)
+                {
+                    throw Unsupported("ExcelWorksheet formulas");
+                }
+            }
+
+            internal static SheetRenamer Resolve()
+            {
+                SheetRenamer resolved = _cached;
+                if (resolved == null)
+                {
+                    resolved = new SheetRenamer();
+                    _cached = resolved;
+                }
+                return resolved;
+            }
+
+            internal void Rename(ExcelWorksheet ws, string newName)
+            {
+                string oldName = ws.Name;
+                ExcelWorkbook workbook = ws.Workbook;
+                var sheets = new List<ExcelWorksheet>();
+                foreach (ExcelWorksheet sheet in workbook.Worksheets)
+                {
+                    sheets.Add(sheet);
+                    // EPPlus reads these parts on first use: a part it can't read must fail before the rename
+                    _ = sheet.Drawings.Count;
+                    if (!(sheet is ExcelChartsheet))
+                    {
+                        _ = sheet.PivotTables.Count;
+                        _ = sheet.Tables.Count;
+                    }
+                }
+
+                var stores = new List<object[]>();
+                try
+                {
+                    foreach (ExcelWorksheet sheet in sheets)
+                    {
+                        stores.Add(new object[] { sheet, _formulas.GetValue(sheet), _sharedFormulas.GetValue(sheet) });
+                        _formulas.SetValue(sheet, Activator.CreateInstance(_formulas.FieldType, true));
+                        _sharedFormulas.SetValue(sheet, Activator.CreateInstance(_sharedFormulas.FieldType, true));
+                    }
+                    ws.Name = newName;
+                }
+                finally
+                {
+                    foreach (object[] store in stores)
+                    {
+                        _formulas.SetValue(store[0], store[1]);
+                        _sharedFormulas.SetValue(store[0], store[2]);
+                    }
+                }
+
+                newName = ws.Name; // EPPlus trims it
+                if (newName == oldName)
+                {
+                    return;
+                }
+                UpdateNames(workbook.Names, oldName, newName);
+                foreach (ExcelWorksheet sheet in sheets)
+                {
+                    UpdateCells(sheet, oldName, newName);
+                    if (UpdateXml(sheet.WorksheetXml, oldName, newName))
+                    {
+                        _dataValidation.SetValue(sheet, null); // it keeps its own copy of the formulas; EPPlus reads it again
+                    }
+                    UpdateDrawings(sheet, oldName, newName);
+                    if (sheet is ExcelChartsheet)
+                    {
+                        continue;
+                    }
+                    UpdateNames(sheet.Names, oldName, newName);
+                    foreach (OfficeOpenXml.Table.ExcelTable table in sheet.Tables)
+                    {
+                        UpdateXml(table.TableXml, oldName, newName);
+                    }
+                    foreach (OfficeOpenXml.Table.PivotTable.ExcelPivotTable pivot in sheet.PivotTables)
+                    {
+                        UpdatePivotSource(pivot.CacheDefinition.CacheDefinitionXml, oldName, newName);
+                        // this range keeps the old name, and saving looks the sheet up by it; EPPlus builds it again
+                        _pivotSourceRange.SetValue(pivot.CacheDefinition, null);
+                    }
+                }
+            }
+
+            /// <summary>Names that hold a formula. EPPlus updates the ones that hold a range.</summary>
+            private void UpdateNames(ExcelNamedRangeCollection names, string oldName, string newName)
+            {
+                foreach (ExcelNamedRange name in names)
+                {
+                    var formula = (string)_nameFormula.GetValue(name, null);
+                    if (!string.IsNullOrEmpty(formula))
+                    {
+                        _nameFormula.SetValue(name, RenameSheetInFormula(formula, oldName, newName), null);
+                    }
+                }
+            }
+
+            private void UpdateCells(ExcelWorksheet sheet, string oldName, string newName)
+            {
+                // shared and array formulas; the cells of a shared formula only hold its number
+                foreach (object shared in ((System.Collections.IDictionary)_sharedFormulas.GetValue(sheet)).Values)
+                {
+                    var formula = (string)_sharedFormula.GetValue(shared, null);
+                    string updated = RenameSheetInFormula(formula, oldName, newName);
+                    if (updated != formula)
+                    {
+                        _sharedFormula.SetValue(shared, updated, null);
+                    }
+                    _sharedTokens.SetValue(shared, null, null);
+                }
+                UpdateStore<object>(_formulas.GetValue(sheet), value =>
+                {
+                    var formula = value as string;
+                    return formula == null ? value : RenameSheetInFormula(formula, oldName, newName);
+                });
+                // the parsed formulas an earlier calculation kept still have the old name
+                _formulaTokens.SetValue(sheet, Activator.CreateInstance(_formulaTokens.FieldType, true));
+
+                UpdateStore<Uri>(_hyperLinks.GetValue(sheet), value =>
+                {
+                    var link = value as ExcelHyperLink;
+                    if (link != null && !string.IsNullOrEmpty(link.ReferenceAddress))
+                    {
+                        link.ReferenceAddress = RenameSheetInFormula(link.ReferenceAddress, oldName, newName);
+                    }
+                    return value;
+                });
+            }
+
+            private void UpdateStore<T>(object store, Func<T, T> update) where T : class
+            {
+                object cells = Activator.CreateInstance(_enumerator.MakeGenericType(typeof(T)), store);
+                var next = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), cells, "MoveNext");
+                var get = (Func<T>)Delegate.CreateDelegate(typeof(Func<T>), cells, "get_Value");
+                var set = (Action<T>)Delegate.CreateDelegate(typeof(Action<T>), cells, "set_Value");
+                while (next())
+                {
+                    T value = get();
+                    T updated = update(value);
+                    if (!ReferenceEquals(value, updated))
+                    {
+                        set(updated);
+                    }
+                }
+            }
+
+            private static void UpdateDrawings(ExcelWorksheet sheet, string oldName, string newName)
+            {
+                if (sheet.Drawings.Count == 0)
+                {
+                    return;
+                }
+                foreach (OfficeOpenXml.Drawing.ExcelDrawing drawing in sheet.Drawings)
+                {
+                    var chart = drawing as OfficeOpenXml.Drawing.Chart.ExcelChart;
+                    if (chart != null)
+                    {
+                        UpdateXml(chart.ChartXml, oldName, newName);
+                    }
+                }
+                // a shape can show the text of a cell
+                foreach (System.Xml.XmlAttribute link in sheet.Drawings.DrawingXml.SelectNodes("//@textlink"))
+                {
+                    link.Value = RenameSheetInFormula(link.Value, oldName, newName);
+                }
+            }
+
+            /// <summary>
+            /// The formulas a part keeps in its XML: data validation, conditional formatting and sparklines of a
+            /// worksheet, series of a chart, calculated columns and totals of a table. True when one changed.
+            /// </summary>
+            private static bool UpdateXml(System.Xml.XmlDocument part, string oldName, string newName)
+            {
+                bool changed = false;
+                foreach (System.Xml.XmlNode node in part.SelectNodes("//*[local-name()='f' or local-name()='formula' or local-name()='formula1'"
+                    + " or local-name()='formula2' or local-name()='calculatedColumnFormula' or local-name()='totalsRowFormula'][not(*)]"
+                    + " | //*[local-name()='cfvo'][@type='formula']/@val"))
+                {
+                    string formula = node.InnerText;
+                    string updated = RenameSheetInFormula(formula, oldName, newName);
+                    if (updated != formula)
+                    {
+                        node.InnerText = updated;
+                        changed = true;
+                    }
+                }
+                return changed;
+            }
+
+            private static void UpdatePivotSource(System.Xml.XmlDocument cache, string oldName, string newName)
+            {
+                // a source with a relationship id is in another workbook
+                foreach (System.Xml.XmlAttribute sheet in cache.SelectNodes("//*[local-name()='worksheetSource' or local-name()='rangeSet'][not(@*[local-name()='id'])]/@sheet"))
+                {
+                    if (string.Equals(sheet.Value, oldName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        sheet.Value = newName;
+                    }
+                }
+            }
+
+            private static System.Reflection.FieldInfo Field(Type owner, string name)
+            {
+                System.Reflection.FieldInfo field = owner.GetField(name, Members);
+                if (field == null)
+                {
+                    throw Unsupported(owner.Name + "." + name);
+                }
+                return field;
+            }
+
+            private static InvalidOperationException Unsupported(string member)
+            {
+                return new InvalidOperationException("This EPPlus version can't rename a worksheet (" + member + " not found).");
+            }
+        }
+
+        /// <summary>Renames the worksheet and updates the formulas, charts and other parts that refer to it (KI-76).</summary>
+        internal static void RenameSheet(ExcelWorksheet ws, string newName)
+        {
+            SheetRenamer.Resolve().Rename(ws, newName);
+        }
+
+        private static readonly string[] FormulaErrors = { "#REF!", "#NULL!", "#DIV/0!", "#VALUE!", "#NUM!" };
+
+        /// <summary>
+        /// The formula with every reference to the worksheet oldName pointing to newName, quoted. Names are compared
+        /// without case, as Excel does. Text in double quotes, other workbooks ([1]Data!A1, '[Book.xlsx]Data'!A1) and
+        /// table columns (Table1[Data!]) are left alone. Both ends of a 3D reference (Jan:Mar!A1) are updated.
+        /// </summary>
+        internal static string RenameSheetInFormula(string formula, string oldName, string newName)
+        {
+            if (string.IsNullOrEmpty(formula) || formula.IndexOf('!') < 0)
+            {
+                return formula;
+            }
+            var result = new System.Text.StringBuilder();
+            int copied = 0;
+            int i = 0;
+            while (i < formula.Length)
+            {
+                char c = formula[i];
+                int start = i;
+                string sheets = null; // the sheet, or first:last, in front of a !
+                if (c == '"' || c == '\'')
+                {
+                    i = SkipQuoted(formula, i);
+                    if (c == '\'' && i < formula.Length && formula[i] == '!')
+                    {
+                        sheets = formula.Substring(start + 1, i - start - 2).Replace("''", "'");
+                    }
+                }
+                else if (c == '[')
+                {
+                    i = SkipBrackets(formula, i);
+                }
+                else if (c == '#')
+                {
+                    string error = Array.Find(FormulaErrors, e => string.CompareOrdinal(formula, start, e, 0, e.Length) == 0);
+                    i += error == null ? 1 : error.Length;
+                }
+                else if (IsNameChar(c))
+                {
+                    i = SkipName(formula, i);
+                    if (i < formula.Length && formula[i] == ':' && StartsSheetRange(formula, start, i))
+                    {
+                        int end = SkipName(formula, i + 1);
+                        if (end > i + 1 && end < formula.Length && formula[end] == '!')
+                        {
+                            i = end;
+                        }
+                    }
+                    if (i < formula.Length && formula[i] == '!')
+                    {
+                        sheets = formula.Substring(start, i - start);
+                    }
+                }
+                else
+                {
+                    i++;
+                }
+
+                bool otherWorkbook = start > 0 && formula[start - 1] == ']';
+                if (sheets == null || otherWorkbook || sheets.IndexOf('[') >= 0)
+                {
+                    continue;
+                }
+                string[] ends = sheets.Split(':');
+                bool found = false;
+                for (int e = 0; e < ends.Length; e++)
+                {
+                    if (string.Equals(ends[e], oldName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ends[e] = newName;
+                        found = true;
+                    }
+                }
+                if (found)
+                {
+                    result.Append(formula, copied, start - copied).Append('\'').Append(string.Join(":", ends).Replace("'", "''")).Append('\'');
+                    copied = i;
+                }
+            }
+            return copied == 0 ? formula : result.Append(formula, copied, formula.Length - copied).ToString();
+        }
+
+        /// <summary>The position after the quoted text that starts at i. A doubled quote is part of the text.</summary>
+        private static int SkipQuoted(string formula, int i)
+        {
+            char quote = formula[i++];
+            while (i < formula.Length)
+            {
+                if (formula[i++] != quote)
+                {
+                    continue;
+                }
+                if (i >= formula.Length || formula[i] != quote)
+                {
+                    return i;
+                }
+                i++;
+            }
+            return i;
+        }
+
+        /// <summary>The position after the brackets that open at i. An apostrophe escapes the next character.</summary>
+        private static int SkipBrackets(string formula, int i)
+        {
+            int depth = 0;
+            for (; i < formula.Length; i++)
+            {
+                if (formula[i] == '\'')
+                {
+                    i++;
+                }
+                else if (formula[i] == '[')
+                {
+                    depth++;
+                }
+                else if (formula[i] == ']' && --depth == 0)
+                {
+                    return i + 1;
+                }
+            }
+            return formula.Length;
+        }
+
+        private static int SkipName(string formula, int i)
+        {
+            while (i < formula.Length && IsNameChar(formula[i]))
+            {
+                i++;
+            }
+            return i;
+        }
+
+        private static bool IsNameChar(char c)
+        {
+            return char.IsLetterOrDigit(c) || c == '_' || c == '.' || c == '\\' || c > 127;
+        }
+
+        /// <summary>
+        /// Whether the colon after this word can join two sheets, as in Jan:Mar!A1, and not two cells, as in
+        /// Data!A1:Data!B2. Excel quotes a sheet name that looks like a cell.
+        /// </summary>
+        private static bool StartsSheetRange(string formula, int start, int end)
+        {
+            if (start > 0 && (formula[start - 1] == '!' || formula[start - 1] == '$'))
+            {
+                return false;
+            }
+            int letters = start;
+            while (letters < end && ((formula[letters] >= 'A' && formula[letters] <= 'Z') || (formula[letters] >= 'a' && formula[letters] <= 'z')))
+            {
+                letters++;
+            }
+            int digits = letters;
+            while (digits < end && formula[digits] >= '0' && formula[digits] <= '9')
+            {
+                digits++;
+            }
+            bool cell = digits == end && digits > letters && letters - start <= 3;
+            return !cell;
+        }
+
+        /// <summary>
         /// Checks that the EPPlus internal members needed by <see cref="RebuildCommentDrawingIndex"/> are
         /// present before rows or columns are inserted or deleted on a sheet that has comments, so an
         /// incompatible EPPlus build fails without changing the sheet (KI-77).
@@ -1072,49 +1497,17 @@ namespace OutSystems.NssAdvanced_Excel
         }
 
         /// <summary>
-        /// True when the zip package is saved as Strict Open XML Spreadsheet: its package relationship to the
-        /// workbook uses the Strict namespace. EPPlus 4.5 doesn't read that format and loads such a workbook
-        /// with no worksheets. Not a zip, or no readable _rels/.rels: false.
-        /// Residual risk (accepted): an encrypted Strict workbook is only a zip after EPPlus decrypts it, so it
-        /// still opens with no worksheets.
+        /// True when the loaded package is saved as Strict Open XML Spreadsheet: its relationship to the workbook
+        /// uses the Strict namespace. EPPlus 4.5 doesn't read that format and loads such a workbook with no
+        /// worksheets. Read from the loaded package, so an encrypted workbook is already decrypted here.
         /// </summary>
-        internal static bool IsStrictOpenXml(byte[] bytes)
+        internal static bool IsStrictOpenXml(ExcelPackage package)
         {
-            if (bytes == null || bytes.Length < 2 || bytes[0] != 0x50 || bytes[1] != 0x4B)
-            {
-                return false;
-            }
-            try
-            {
-                using (var ms = new MemoryStream(bytes, false))
-                using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read))
-                {
-                    System.IO.Compression.ZipArchiveEntry rels = zip.GetEntry("_rels/.rels");
-                    if (rels == null)
-                    {
-                        return false;
-                    }
-                    var doc = new System.Xml.XmlDocument { XmlResolver = null };
-                    using (Stream s = rels.Open())
-                    using (var reader = System.Xml.XmlReader.Create(s, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null }))
-                    {
-                        doc.Load(reader);
-                    }
-                    foreach (System.Xml.XmlNode node in doc.GetElementsByTagName("Relationship", "http://schemas.openxmlformats.org/package/2006/relationships"))
-                    {
-                        System.Xml.XmlAttribute type = node.Attributes == null ? null : node.Attributes["Type"];
-                        if (type != null && type.Value == "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument")
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is InvalidDataException || ex is System.Xml.XmlException)
-            {
-                return false;
-            }
-            return false;
+            System.Reflection.MethodInfo byType = package.Package.GetType().GetMethod("GetRelationshipsByType",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            var found = byType == null ? null : byType.Invoke(package.Package,
+                new object[] { "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument" }) as System.Collections.IEnumerable;
+            return found != null && found.GetEnumerator().MoveNext();
         }
 
         /// <summary>
@@ -1743,6 +2136,10 @@ namespace OutSystems.NssAdvanced_Excel
             {
                 foreach (var ws in package.Workbook.Worksheets)
                 {
+                    if (ws is ExcelChartsheet)
+                    {
+                        continue; // EPPlus throws for its Tables
+                    }
                     foreach (var tbl in ws.Tables)
                     {
                         string partPath = tbl.TableUri != null ? tbl.TableUri.OriginalString.Replace('\\', '/').TrimStart('/') : null;
@@ -1775,7 +2172,7 @@ namespace OutSystems.NssAdvanced_Excel
 
             foreach (var ws in package.Workbook.Worksheets)
             {
-                if (ws.Dimension == null || !WorksheetUsesZeroHeight(ws))
+                if (ws is ExcelChartsheet || ws.Dimension == null || !WorksheetUsesZeroHeight(ws))
                 {
                     continue;
                 }

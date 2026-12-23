@@ -323,7 +323,7 @@ namespace OutSystems.NssAdvanced_Excel
 			ssAddress = "";
 
 			ExcelWorksheet ws = AsWorksheet(ssWorksheet);
-			if (ws.Dimension == null)
+			if (ws is ExcelChartsheet || ws.Dimension == null)
 			{
 				return;
 			}
@@ -644,6 +644,17 @@ namespace OutSystems.NssAdvanced_Excel
 			OfficeOpenXml.Sparkline.eSparklineType type =
 				ParseEnum(ssSparklineType, OfficeOpenXml.Sparkline.eSparklineType.Line);
 			var group = ws.SparklineGroups.Add(type, new ExcelAddress(ssLocationRange), new ExcelAddress(ssDataRange));
+			// EPPlus writes a sheet name with an apostrophe without doubling it, which Excel can't read
+			foreach (System.Xml.XmlNode reference in ws.WorksheetXml.SelectNodes("//*[local-name()='sparkline']/*[local-name()='f']"))
+			{
+				string text = reference.InnerText;
+				int end = text.LastIndexOf("'!", StringComparison.Ordinal);
+				if (end > 1 && text[0] == '\'' && text.IndexOf('\'', 1) < end)
+				{
+					string sheet = text.Substring(1, end - 1).Replace("''", "'");
+					reference.InnerText = "'" + sheet.Replace("'", "''") + text.Substring(end);
+				}
+			}
 			if (!string.IsNullOrEmpty(ssColor))
 			{
 				group.ColorSeries.SetColor(Util.ConvertFromColorCode(ssColor));
@@ -931,6 +942,10 @@ namespace OutSystems.NssAdvanced_Excel
 
             foreach (var worksheet in p.Workbook.Worksheets)
             {
+                if (worksheet is ExcelChartsheet)
+                {
+                    continue; // it has no cells: EPPlus throws for its MergedCells
+                }
                 // EPPlus keeps a null placeholder in MergedCells for every unmerged range; skip them.
                 string sheetRanges = "";
                 foreach (var mergedRange in worksheet.MergedCells)
@@ -968,7 +983,7 @@ namespace OutSystems.NssAdvanced_Excel
             ssMergedRange = "";
 
             // EPPlus keeps a null placeholder in MergedCells for every unmerged range; skip them.
-            foreach (var mergedRange in ws.MergedCells)
+            foreach (var mergedRange in ws is ExcelChartsheet ? new string[0] : (IEnumerable<string>)ws.MergedCells)
             {
                 if (!string.IsNullOrEmpty(mergedRange))
                 {
@@ -2729,6 +2744,10 @@ namespace OutSystems.NssAdvanced_Excel
             ssListOfRule = new RLConditionalFormatItemRecordList();
 
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
+            if (ws is ExcelChartsheet)
+            {
+                return; // it has no cells, so no rules
+            }
 
             foreach (var item in ws.ConditionalFormatting)
             {
@@ -3678,7 +3697,7 @@ namespace OutSystems.NssAdvanced_Excel
             ssProperties.ssSTWorksheet.ssIndex = ws.Index;
             ssProperties.ssSTWorksheet.ssName = ws.Name;
 
-            ssProperties.ssSTWorksheet.ssDimension = Util.CastDimension(ws.Dimension);
+            ssProperties.ssSTWorksheet.ssDimension = Util.CastDimension(ws is ExcelChartsheet ? null : ws.Dimension); // a chart sheet has no cells
 
             Color c = ws.TabColor;
             RCColorRecord rc = new RCColorRecord();
@@ -3774,7 +3793,7 @@ namespace OutSystems.NssAdvanced_Excel
         } // MssWorkbook_Close
 
         /// <summary>
-        /// Rename a worksheet
+        /// Rename a worksheet and update the formulas, names, charts and rules that refer to it
         /// </summary>
         /// <param name="ssWorksheet"></param>
         /// <param name="ssName"></param>
@@ -3782,7 +3801,7 @@ namespace OutSystems.NssAdvanced_Excel
         {
             ExcelWorksheet ws = AsWorksheet(ssWorksheet);
             Util.ValidateSheetName(ssName, nameof(ssName));
-            ws.Name = ssName;
+            Util.RenameSheet(ws, ssName);
         } // MssWorksheet_Rename
 
         /// <summary>
@@ -4108,10 +4127,6 @@ namespace OutSystems.NssAdvanced_Excel
         /// </summary>
         private static void LoadPackage(ExcelPackage p, byte[] data, string password, string paramName)
         {
-            if (Util.IsStrictOpenXml(data))
-            {
-                throw new ArgumentException("The workbook is saved as Strict Open XML Spreadsheet, which Advanced Excel can't read. Save it in Excel as Excel Workbook (*.xlsx) and try again.", paramName);
-            }
             var tablesWithoutFilter = Util.CollectTablesWithoutAutoFilter(data);
             var zeroHeightRowRecords = Util.CollectZeroHeightRowRecords(data);
             try
@@ -4123,6 +4138,10 @@ namespace OutSystems.NssAdvanced_Excel
                 else
                 {
                     p.Load(new MemoryStream(data), password);
+                }
+                if (Util.IsStrictOpenXml(p))
+                {
+                    throw new ArgumentException("The workbook is saved as Strict Open XML Spreadsheet, which Advanced Excel can't read. Save it in Excel as Excel Workbook (*.xlsx) and try again.", paramName);
                 }
                 ForceParse(p);
             }
@@ -4163,7 +4182,9 @@ namespace OutSystems.NssAdvanced_Excel
             int sheetCount = p.Workbook.Worksheets.Count;
             for (int i = 1; i <= sheetCount; i++)
             {
-                _ = p.Workbook.Worksheets[i].Dimension;
+                ExcelWorksheet sheet = p.Workbook.Worksheets[i];
+                // a chart sheet has no cells: EPPlus throws for its Dimension
+                _ = sheet is ExcelChartsheet ? sheet.WorksheetXml : (object)sheet.Dimension;
             }
         }
 
