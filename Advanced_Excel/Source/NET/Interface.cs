@@ -42,7 +42,7 @@ namespace OutSystems.NssAdvanced_Excel {
 		void MssWorkbook_GetBinaryData(object ssWorkbook, out byte[] ssBinaryData);
 
 		/// <summary>
-		/// Renames a worksheet. Throws, and keeps the old name, if the new one is longer than 31 characters, contains : \ / ? * [ ], or starts or ends with an apostrophe.
+		/// Renames a worksheet and updates everything that refers to it: formulas, names, validation, conditional formatting, charts, sparklines, pivot table sources and links inside the workbook. Sheet names inside text, as in INDIRECT, are not changed. Throws, and keeps the old name, if the new one is longer than 31 characters, contains : \ / ? * [ ], or starts or ends with an apostrophe.
 		/// </summary>
 		/// <param name="ssWorksheet">The worksheet to rename.</param>
 		/// <param name="ssName">The new name: at most 31 characters, without : \ / ? * [ ], and not starting or ending with an apostrophe.</param>
